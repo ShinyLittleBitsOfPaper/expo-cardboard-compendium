@@ -1,0 +1,5 @@
+# 16 KB page-size support for the Android cdylib (libcoqe.so): LOAD segments aligned to 16384 whatever NDK the runner has.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

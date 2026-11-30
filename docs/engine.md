@@ -44,6 +44,7 @@ the `test` job runs `scripts/check-version.sh` on tags and fails on a mismatch.
 - First real run (2026-10-26): `test` and `android` passed; the Android libs checked out: 3 ABIs, export `coqe_call`/`coqe_free`,
   depend only on libc/libdl, 64-bit slices are 16 KB aligned. `ios` could not get a macOS runner. Node 20 deprecation notices
   (actions/checkout@v4, upload-artifact@v4) are warnings only.
+- 16 KB page size (0.0.14-2): `CMakeLists.txt` links `libcoqe_jni.so` with `-Wl,-z,max-page-size=16384`; `.cargo/config.toml` does the same for the arm64-v8a/x86_64 `libcoqe.so`.
 - Compiled libraries are gitignored; local development uses `scripts/build-native.sh`.
 
 ## Lock and slow-call diagnostics (0.0.3-17)
