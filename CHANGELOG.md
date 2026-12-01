@@ -14,6 +14,8 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+## 0.0.15 - 2026-11-30
+
 ### Fixed
 - 2026-11-30, 0.0.14-2: **16 KB page-size alignment for the Android libraries.** slbop's dev build on an Android 16 device showed the "app isn't 16 KB compatible" dialog naming `libcoqe_jni.so : LOAD segment not aligned` (every other library there was "Unknown error"). `libcoqe_jni.so` is the CMake JNI shim built by Gradle with the app's NDK, so `CMakeLists.txt` now links it with `-Wl,-z,max-page-size=16384`; `.cargo/config.toml` adds the same flag to the arm64-v8a and x86_64 Rust `libcoqe.so` builds (cargo-ndk in `scripts/build-native.sh` and CI). armeabi-v7a/x86 are 32-bit and not subject to the 16 KB requirement. Not built or checked here (no toolchain); confirm with `llvm-readelf -lW libcoqe_jni.so libcoqe.so` (LOAD Align 0x4000) or by the dialog no longer naming them.
 
