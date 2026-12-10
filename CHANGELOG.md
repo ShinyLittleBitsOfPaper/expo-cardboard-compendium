@@ -14,6 +14,8 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+## 0.0.16 - 2026-12-10
+
 ### Added
 - 2026-12-10, 0.0.15-2: **`rowsByText`: exact multi-key lookup over primary-table text columns in one pass.** slbop's color-transfer receive resolved ~1600 (set, number) pairs with OR-ed `s:`/`cn:` searches; every leaf is a full column scan, so that cost 66 searches × ~270 ms (18.9 s) on a slow phone. New `GIndex::rows_by_text(fields, keys)` (one pass over live primary rows, pruned by the first field, duplicate keys answered once) and engine method `rowsByText {fields, keys, fold?}` (keys folded with `search::fold` unless `fold: false`), exported from the module as `rowsByText(fields, keys, o)`. MTG: `rowsByText(['set_f','cn_f'], [['neo','266']])`. Test added to `batch_lookups_and_persistent_sets`. NOT compiled or run here (no Rust toolchain in this session): run `cargo test -p coqc-engine --test engine` before tagging v0.0.16.
 
