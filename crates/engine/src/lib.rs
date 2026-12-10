@@ -11,7 +11,7 @@ pub mod files;
 use coqc_format::dialect::Dialect;
 use coqc_format::gindex::{GIndex, IndexParts};
 use coqc_format::schema::Rel;
-use coqc_format::search::{STOP_FRACTION, STOP_MIN};
+use coqc_format::search::{fold, STOP_FRACTION, STOP_MIN};
 use coqc_format::table::Store;
 use coqc_format::{coqd, coqi, patch};
 use serde_json::{json, Value};
@@ -515,6 +515,23 @@ impl Engine {
                     self.add_prices(&rr, &mut out)?;
                 }
                 Ok(Value::Array(out))
+            }
+            "rowsByText" => {
+                // 0.0.15-2: exact lookup of many key tuples over primary-table text columns in one pass (e.g. fields
+                // ["set_f", "cn_f"] for set code + collector number). Keys are folded like the dialect's columns unless fold: false.
+                let fields = str_list(a, "fields")?;
+                let keys: Vec<Vec<String>> = a.get("keys").and_then(Value::as_array).ok_or("missing keys")?.iter()
+                    .map(|k| k.as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>()).ok_or("each key is an array of strings"))
+                    .collect::<Result<_, _>>()?;
+                let keys: Vec<Vec<String>> = if a.get("fold").and_then(Value::as_bool) == Some(false) {
+                    keys
+                } else {
+                    keys.into_iter().map(|k| k.iter().map(|v| fold(v)).collect()).collect()
+                };
+                self.ensure_index()?;
+                let ix = GIndex::with_parts(&self.store, Some(self.dialect.hooks()), self.parts.as_ref().unwrap())?;
+                let refs: Vec<&str> = fields.iter().map(String::as_str).collect();
+                Ok(json!(ix.rows_by_text(&refs, &keys)?))
             }
             "registerRows" => {
                 let rows: Vec<u32> = a.get("rows").and_then(Value::as_array).ok_or("missing rows")?.iter().filter_map(|v| v.as_u64().map(|r| r as u32)).collect();

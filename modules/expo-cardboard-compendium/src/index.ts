@@ -90,6 +90,13 @@ export const rowsOf = (ids: string[]) => call<(Row | null)[]>('rowsOf', { ids })
 /** Cards of many Scryfall ids at once, in order; null for an unknown id. `prices` adds `card.prices` (MTGJSON, needs the prices overlay). */
 export const getByKeys = (ids: string[], o: { prices?: boolean } = {}) => call<(Card | null)[]>('getByKeys', { ids, ...o });
 export const getByScryfallIds = getByKeys;
+/**
+ * Rows whose primary-table text columns equal each key tuple (0.0.15-2), one pass over the dataset however many keys:
+ * `out[i]` lists key i's rows (empty when none). Keys are folded like the dialect's columns unless `fold: false`.
+ * MTG: `rowsByText(['set_f', 'cn_f'], [['neo', '266'], ...])` = printings by set code + collector number.
+ */
+export const rowsByText = (fields: string[], keys: string[][], o: { fold?: boolean } = {}) =>
+  call<number[][]>('rowsByText', { fields, keys, ...o });
 /** Like registerSet but from rows (e.g. from `rowsOf`): `unknown` counts rows that do not exist or were removed. */
 export const registerRows = (name: string, rows: Row[]) => call<{ resolved: number; unknown: number }>('registerRows', { name, rows });
 export const dropSet = (name: string) => call<EngineInfo>('dropSet', { name });

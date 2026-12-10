@@ -482,6 +482,70 @@ impl<'a> GIndex<'a> {
         self.pred_t(self.table_id(table).ok_or(format!("unknown table {table}"))?, f)
     }
 
+    /// Primary rows whose text `fields` (primary-table columns, derived or stored) equal each key tuple, compared exactly as
+    /// given (fold the keys the way the dialect folded the columns). One pass over the live primary rows however many keys
+    /// (0.0.15-2: an OR of per-key `s:`/`cn:` comparisons scans every row once per leaf). `out[i]` lists key `i`'s rows in
+    /// row order, empty when none match.
+    pub fn rows_by_text(&self, fields: &[&str], keys: &[Vec<String>]) -> Result<Vec<Vec<u32>>, String> {
+        if fields.is_empty() {
+            return Err("rows_by_text needs at least one field".into());
+        }
+        let mut accs = Vec::with_capacity(fields.len());
+        for f in fields {
+            let fld = self.resolve(f)?;
+            if fld.table != self.primary {
+                return Err(format!("{f} is not a column of the primary table"));
+            }
+            match self.acc(&fld)? {
+                Acc::Str(g) => accs.push(g),
+                _ => return Err(format!("{f} is not a text column")),
+            }
+        }
+        const SEP: char = '\u{1f}';
+        let mut slot: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut first_of = Vec::with_capacity(keys.len());
+        for (i, k) in keys.iter().enumerate() {
+            if k.len() != fields.len() {
+                return Err(format!("key {i} has {} value(s), expected {}", k.len(), fields.len()));
+            }
+            first_of.push(*slot.entry(k.join(&SEP.to_string())).or_insert(i));
+        }
+        let heads: std::collections::HashSet<&str> = keys.iter().map(|k| k[0].as_str()).collect();
+        let mut out: Vec<Vec<u32>> = vec![Vec::new(); keys.len()];
+        let mut buf = String::new();
+        let live = &self.tlive[self.primary];
+        'rows: for r in 0..self.primary_rows() {
+            if !live[r] {
+                continue;
+            }
+            match accs[0](r) {
+                Some(h) if heads.contains(h) => {
+                    buf.clear();
+                    buf.push_str(h);
+                }
+                _ => continue,
+            }
+            for g in &accs[1..] {
+                match g(r) {
+                    Some(v) => {
+                        buf.push(SEP);
+                        buf.push_str(v);
+                    }
+                    None => continue 'rows,
+                }
+            }
+            if let Some(&i) = slot.get(buf.as_str()) {
+                out[i].push(r as u32);
+            }
+        }
+        for i in 0..keys.len() {
+            if first_of[i] != i {
+                out[i] = out[first_of[i]].clone();
+            }
+        }
+        Ok(out)
+    }
+
     /// Lift table rows to a bitset over primary rows.
     pub fn lift_rows(&self, table: &str, rows: &[u32]) -> Result<Bits, String> {
         let t = self.table_id(table).ok_or(format!("unknown table {table}"))?;

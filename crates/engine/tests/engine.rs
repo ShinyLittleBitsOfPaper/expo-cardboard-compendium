@@ -246,6 +246,17 @@ fn batch_lookups_and_persistent_sets() {
     assert!(recs[1].is_null());
     assert_eq!(e.call("getByScryfallIds", &json!({"ids": q})).unwrap(), recs);
 
+    // rowsByText (0.0.15-2): set + collector number of known cards, folded (case-insensitive), unknown key -> empty, duplicate key repeated
+    let c0 = &cards["cards"][0];
+    let (set0, cn0) = (c0["set"].as_str().unwrap().to_uppercase(), c0["collector_number"].as_str().unwrap().to_string());
+    let hits = e.call("rowsByText", &json!({"fields": ["set_f", "cn_f"], "keys": [[set0, cn0], ["zzzz", "1"], [set0, cn0]]})).unwrap();
+    let h0: Vec<u64> = hits[0].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert!(h0.contains(&cards["rows"][0].as_u64().unwrap()));
+    assert!(hits[1].as_array().unwrap().is_empty());
+    assert_eq!(hits[2], hits[0]);
+    assert!(e.call("rowsByText", &json!({"fields": ["set_f", "cn_f"], "keys": [["x"]]})).is_err());
+    assert!(e.call("rowsByText", &json!({"fields": [], "keys": []})).is_err());
+
     // register by rows (out-of-range rows are counted as unknown), search in scope, persist and reload
     let r = e.call("registerRows", &json!({"name": "mine", "rows": [cards["rows"][0], cards["rows"][1], 9999999]})).unwrap();
     assert_eq!((r["resolved"].as_u64(), r["unknown"].as_u64()), (Some(2), Some(1)));
