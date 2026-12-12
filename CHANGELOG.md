@@ -14,6 +14,8 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+## 0.0.17 - 2026-12-12
+
 ### Changed
 - 2026-12-12, 0.0.16-2: **Native calls no longer starve the host app's JS/UI threads.** slbop device logs (TCL T602DL) showed `jsLag` of 3-5 s and UI frame gaps at the same time as a sync or `open` (`slow native call open: ran 5423ms` next to `JS thread blocked ~5363ms`). Calls already ran on their own pool, so it was CPU contention, not a blocked call: `encode_blocks` took up to 8 threads (every core on that phone) at full priority. Android pool threads now set priority 8 (inherited by threads the engine spawns; deliberately below 10, where Android moves threads to the background cgroup), and `encode_blocks` leaves two cores free (`cores - 2`, min 1; output bytes unchanged). Not built or run here: needs a native rebuild and a before/after look at slbop's `[jsLag]` lines during startup sync; if syncs become too slow, raise the thread count or lower the priority number.
 
