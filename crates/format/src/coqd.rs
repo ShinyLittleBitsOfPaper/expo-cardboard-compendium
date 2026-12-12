@@ -339,7 +339,9 @@ fn encode_one_block(def: &TableDef, t: &Table, b: usize, start: usize, end: usiz
 fn encode_blocks(def: &TableDef, t: &Table, old: Option<&OldRows>) -> Result<(Vec<u8>, u64, u32)> {
     let rows = t.rows();
     let nblocks_total = rows.div_ceil(BLOCK_ROWS);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8).min(nblocks_total.max(1));
+    // 0.0.16-2: leave two cores to the host app (its JS and UI threads stalled for seconds while all of them were encoding).
+    // Output is byte-identical for any thread count.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).max(1)).clamp(1, 8).min(nblocks_total.max(1));
     let mut blocks: Vec<Result<(Vec<u8>, usize, [u8; 8])>> = Vec::with_capacity(nblocks_total);
     if threads <= 1 {
         for b in 0..nblocks_total {
