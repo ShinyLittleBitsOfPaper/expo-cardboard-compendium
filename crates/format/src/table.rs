@@ -64,6 +64,21 @@ impl ColData {
             Self::Bytes(v) => v.push(None),
         }
     }
+    /// Move every value of `other` (same column type) onto the end of this column.
+    pub fn append(&mut self, other: ColData) {
+        match (self, other) {
+            (Self::Str(d), Self::Str(mut s)) | (Self::Json(d), Self::Json(mut s)) => d.append(&mut s),
+            (Self::Int(d), Self::Int(mut s)) => d.append(&mut s),
+            (Self::Float(d), Self::Float(mut s)) => d.append(&mut s),
+            (Self::Bool(d), Self::Bool(mut s)) => d.append(&mut s),
+            (Self::Uuid(d), Self::Uuid(mut s)) => d.append(&mut s),
+            (Self::Enum(d), Self::Enum(mut s)) => d.append(&mut s),
+            (Self::Set(d), Self::Set(mut s)) => d.append(&mut s),
+            (Self::Ref(d), Self::Ref(mut s)) => d.append(&mut s),
+            (Self::Bytes(d), Self::Bytes(mut s)) => d.append(&mut s),
+            _ => unreachable!("column type mismatch"),
+        }
+    }
     /// Copy `src[j]` into row `i` (`i == len` appends). Both columns must have the same type.
     pub fn set_from(&mut self, i: usize, src: &ColData, j: usize) {
         macro_rules! go {

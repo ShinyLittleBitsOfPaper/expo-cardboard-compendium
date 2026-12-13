@@ -74,15 +74,24 @@ fn load_dataset(path: &Path, dialect: &dyn Dialect) -> Result<Loaded, String> {
     let t = std::time::Instant::now();
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let t_read = ms(t);
-    let t = std::time::Instant::now();
-    let st = coqd::read_store(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let t_decode = ms(t);
-    let t = std::time::Instant::now();
-    let by_id = dialect.key_map(&st);
-    let t_keys = ms(t);
-    let t = std::time::Instant::now();
-    let sha: [u8; 32] = Sha256::digest(&bytes).into();
-    let t_sha = ms(t);
+    // Hashing the file (1 s on a slow phone) runs beside the decode instead of after it.
+    let (decoded, sha, t_sha) = std::thread::scope(|sc| {
+        let hasher = sc.spawn(|| {
+            let t = std::time::Instant::now();
+            let sha: [u8; 32] = Sha256::digest(&bytes).into();
+            (sha, ms(t))
+        });
+        let t = std::time::Instant::now();
+        let decoded = coqd::read_store(&bytes).map(|st| {
+            let t_decode = ms(t);
+            let t = std::time::Instant::now();
+            let by_id = dialect.key_map(&st);
+            (st, by_id, t_decode, ms(t))
+        });
+        let (sha, t_sha) = hasher.join().expect("sha thread");
+        (decoded, sha, t_sha)
+    });
+    let (st, by_id, t_decode, t_keys) = decoded.map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((st, sha, by_id, format!("coqd read {t_read}, decode {t_decode}, keys {t_keys}, sha {t_sha}")))
 }
 

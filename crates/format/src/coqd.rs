@@ -578,6 +578,13 @@ pub fn block_table(bytes: &[u8], table: &str) -> Result<Vec<BlockInfo>> {
 }
 
 fn decode_blocks(def: &TableDef, sec: &[u8], count: usize) -> Result<Table> {
+    // Leave two cores to the host app (as encoding does); more than four only adds memory pressure.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).clamp(1, 4));
+    decode_blocks_with(def, sec, count, threads)
+}
+
+/// The result is identical for any thread count.
+fn decode_blocks_with(def: &TableDef, sec: &[u8], count: usize, threads: usize) -> Result<Table> {
     let mut r = Reader::new(sec);
     let _per = r.u32()?;
     let n = r.u32()? as usize;
@@ -591,8 +598,7 @@ fn decode_blocks(def: &TableDef, sec: &[u8], count: usize) -> Result<Table> {
     }
     // Checked arithmetic: offsets and lengths come from untrusted input (overflowed on fuzzed files; also wraps on 32-bit targets).
     let data_start = n.checked_mul(24).and_then(|x| x.checked_add(8)).ok_or(Error::Corrupt("block table too large"))?;
-    let mut t = Table::new(def);
-    for (off, clen, rawlen) in blocks {
+    let decode_one = |t: &mut Table, (off, clen, rawlen): (usize, usize, usize)| -> Result<()> {
         let comp = data_start
             .checked_add(off)
             .and_then(|start| start.checked_add(clen).map(|end| (start, end)))
@@ -602,7 +608,43 @@ fn decode_blocks(def: &TableDef, sec: &[u8], count: usize) -> Result<Table> {
         let mut br = Reader::new(&raw);
         while !br.is_empty() {
             let len = br.uvarint()? as usize;
-            decode_row(def, &mut t, &mut Reader::new(br.take(len)?))?;
+            decode_row(def, t, &mut Reader::new(br.take(len)?))?;
+        }
+        Ok(())
+    };
+    let mut t = Table::new(def);
+    let threads = threads.min(blocks.len());
+    if threads <= 1 {
+        for &b in &blocks {
+            decode_one(&mut t, b)?;
+        }
+    } else {
+        // Workers pull the next block as they finish, so a slow (little) core doesn't hold up a fixed share.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut parts: Vec<(usize, Result<Table>)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    sc.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&b) = blocks.get(i) else { break };
+                            let mut part = Table::new(def);
+                            done.push((i, decode_one(&mut part, b).map(|()| part)));
+                        }
+                        done
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|_| vec![(0, Err(Error::Corrupt("block decoder panicked")))])).collect()
+        });
+        parts.sort_by_key(|p| p.0);
+        for (_, part) in parts {
+            let part = part?;
+            t.tomb.extend(part.tomb);
+            for (dst, src) in t.cols.iter_mut().zip(part.cols) {
+                dst.append(src);
+            }
         }
     }
     if t.rows() != count {
@@ -625,4 +667,36 @@ pub fn read_store(bytes: &[u8]) -> Result<Store> {
     let st = Store { schema, epoch: m.epoch, source_date: m.source_date, dicts: m.dicts, props: m.props, tables };
     st.check().map_err(|_| Error::Corrupt("inconsistent store"))?;
     Ok(st)
+}
+
+#[cfg(test)]
+mod parallel_decode_tests {
+    use super::*;
+
+    #[test]
+    fn any_thread_count_decodes_the_same_table() {
+        let def: TableDef = serde_json::from_str::<Schema>(
+            r#"{"id":"","version":1,"dicts":[],"tables":[{"name":"t","rel":"None","key":null,"columnar":false,"columns":[{"name":"a","ty":"Int","index":"None","aliases":[]},{"name":"s","ty":"Str","index":"None","aliases":[]}]}]}"#,
+        )
+        .unwrap()
+        .tables
+        .remove(0);
+        let mut t = Table::new(&def);
+        let rows = BLOCK_ROWS * 5 + 3;
+        for i in 0..rows {
+            t.tomb.push(false);
+            if let ColData::Int(v) = &mut t.cols[0] {
+                v.push(Some(i as i64));
+            }
+            if let ColData::Str(v) = &mut t.cols[1] {
+                v.push(Some(format!("row {i}")));
+            }
+        }
+        let (sec, ..) = encode_blocks(&def, &t, None).unwrap();
+        let one = decode_blocks_with(&def, &sec, rows, 1).unwrap();
+        let many = decode_blocks_with(&def, &sec, rows, 4).unwrap();
+        let bytes = |t: &Table| encode_blocks(&def, t, None).unwrap().0;
+        assert_eq!(bytes(&one), sec);
+        assert_eq!(bytes(&many), sec);
+    }
 }
