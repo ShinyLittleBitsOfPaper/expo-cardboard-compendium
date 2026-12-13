@@ -14,6 +14,8 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+## 0.0.18 - 2026-12-13
+
 ### Changed
 - 2026-12-12, 0.0.17-2: **Faster engine open: parallel block decode.** Row blocks decode on up to 4 threads (two cores left free) and the dataset SHA runs beside the decode; output is identical for any thread count. format and engine tests pass (rustc 1.91). Not verified: speedup, peak memory, Android/iOS build (sandbox has one core).
 
