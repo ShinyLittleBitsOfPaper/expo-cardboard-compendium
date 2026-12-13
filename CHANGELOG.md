@@ -12,10 +12,10 @@ ships in release 0.0.13. The bold summary is what `scripts/cut-release.sh` puts 
 Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N-k` is in release `0.0.N+1`; `0.0.1-*` and
 `0.0.2-1` are in 0.0.2, the first release with a published tarball); their headings carry no date and most entries have no bold summary.
 
+## Unreleased
+
 ### Changed
 - 2026-12-12, 0.0.17-2: **Faster engine open: parallel block decode.** Row blocks decode on up to 4 threads (two cores left free) and the dataset SHA runs beside the decode; output is identical for any thread count. format and engine tests pass (rustc 1.91). Not verified: speedup, peak memory, Android/iOS build (sandbox has one core).
-
-## Unreleased
 
 ## 0.0.17 - 2026-12-12
 
