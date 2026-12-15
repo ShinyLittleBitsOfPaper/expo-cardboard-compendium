@@ -8,6 +8,7 @@
 # bundle are only listed unless you pass --prune (then they are deleted).
 # Refuses to run with uncommitted changes (so the bundle shows up as a clean `git diff`)
 # unless you pass --force.
+# After a successful ingest the bundle is moved to ~/Downloads/archive.
 set -euo pipefail
 # Everything below runs inside one { } group so bash parses the whole script before executing it:
 # the bundle may replace this very file, and bash reads scripts incrementally (offsets would shift).
@@ -59,6 +60,11 @@ if [ "$in_git" = 1 ]; then
   fi
   echo "--- git status ---"; git status --short
 fi
+# Only reached when everything above succeeded, so a failed ingest leaves the bundle where it was.
+archive="$HOME/Downloads/archive"
+mkdir -p "$archive"
+mv -- "$bundle" "$archive/"
+echo "moved $(basename "$bundle") to $archive"
 echo "next: cargo test && cargo build --release"
 }
 exit $?

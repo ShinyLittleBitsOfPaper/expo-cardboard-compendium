@@ -76,7 +76,7 @@ See `docs/roadmap.md` for what is planned next (data pipeline, client sync, engi
 
 ```sh
 scripts/package-bundle.sh                          # -> bundles/expo-cardboard-compendium-<ver>-<N>.tar.gz
-scripts/ingest-bundle.sh ~/Downloads/<bundle>.tar.gz [--prune]
+scripts/ingest-bundle.sh ~/Downloads/<bundle>.tar.gz [--prune]   # then moves it to ~/Downloads/archive
 ```
 
 `package-bundle.sh` packs tracked plus untracked-but-not-ignored files (never `target/`, `data/`,
