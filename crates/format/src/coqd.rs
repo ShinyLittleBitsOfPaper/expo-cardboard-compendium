@@ -580,11 +580,30 @@ pub fn block_table(bytes: &[u8], table: &str) -> Result<Vec<BlockInfo>> {
 fn decode_blocks(def: &TableDef, sec: &[u8], count: usize) -> Result<Table> {
     // Leave two cores to the host app (as encoding does); more than four only adds memory pressure.
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).clamp(1, 4));
-    decode_blocks_with(def, sec, count, threads)
+    decode_blocks_with(def, sec, count, threads, None)
+}
+
+/// Decode only the blocks holding `rows` (any order, repeats allowed). Returns a table of those blocks' rows and, for each
+/// requested row, its index in that table. `count` is the full table's row count. Block hashes are not verified.
+pub fn read_rows(def: &TableDef, sec: &[u8], count: usize, rows: &[u32]) -> Result<(Table, Vec<usize>)> {
+    let mut r = Reader::new(sec);
+    let per = r.u32()? as usize;
+    if per == 0 || def.columnar || rows.iter().any(|&x| x as usize >= count) {
+        return Err(Error::Corrupt("row out of range"));
+    }
+    let mut want: Vec<usize> = rows.iter().map(|&x| x as usize / per).collect();
+    want.sort_unstable();
+    want.dedup();
+    let total = want.iter().map(|&b| per.min(count - b * per)).sum();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).clamp(1, 4));
+    let t = decode_blocks_with(def, sec, total, threads, Some(&want))?;
+    // Every block but the table's last is full, and `want` is sorted, so block k of the result starts at k * per.
+    let at = rows.iter().map(|&x| want.binary_search(&(x as usize / per)).unwrap_or(0) * per + x as usize % per).collect();
+    Ok((t, at))
 }
 
 /// The result is identical for any thread count.
-fn decode_blocks_with(def: &TableDef, sec: &[u8], count: usize, threads: usize) -> Result<Table> {
+fn decode_blocks_with(def: &TableDef, sec: &[u8], count: usize, threads: usize, only: Option<&[usize]>) -> Result<Table> {
     let mut r = Reader::new(sec);
     let _per = r.u32()?;
     let n = r.u32()? as usize;
@@ -596,8 +615,12 @@ fn decode_blocks_with(def: &TableDef, sec: &[u8], count: usize, threads: usize) 
         r.take(8)?;
         blocks.push((off, clen, rawlen));
     }
+    let data_blocks = n;
+    if let Some(w) = only {
+        blocks = w.iter().map(|&i| blocks.get(i).copied().ok_or(Error::Corrupt("block out of range"))).collect::<Result<_>>()?;
+    }
     // Checked arithmetic: offsets and lengths come from untrusted input (overflowed on fuzzed files; also wraps on 32-bit targets).
-    let data_start = n.checked_mul(24).and_then(|x| x.checked_add(8)).ok_or(Error::Corrupt("block table too large"))?;
+    let data_start = data_blocks.checked_mul(24).and_then(|x| x.checked_add(8)).ok_or(Error::Corrupt("block table too large"))?;
     let decode_one = |t: &mut Table, (off, clen, rawlen): (usize, usize, usize)| -> Result<()> {
         let comp = data_start
             .checked_add(off)
@@ -693,8 +716,8 @@ mod parallel_decode_tests {
             }
         }
         let (sec, ..) = encode_blocks(&def, &t, None).unwrap();
-        let one = decode_blocks_with(&def, &sec, rows, 1).unwrap();
-        let many = decode_blocks_with(&def, &sec, rows, 4).unwrap();
+        let one = decode_blocks_with(&def, &sec, rows, 1, None).unwrap();
+        let many = decode_blocks_with(&def, &sec, rows, 4, None).unwrap();
         let bytes = |t: &Table| encode_blocks(&def, t, None).unwrap().0;
         assert_eq!(bytes(&one), sec);
         assert_eq!(bytes(&many), sec);

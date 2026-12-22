@@ -7,6 +7,7 @@
 
 pub mod ffi;
 pub mod files;
+pub mod peek;
 
 use coqc_format::dialect::Dialect;
 use coqc_format::gindex::{GIndex, IndexParts};

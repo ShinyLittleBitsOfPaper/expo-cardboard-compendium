@@ -15,6 +15,7 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 ## Unreleased
 
 ### Added
+- 2026-12-21, 0.0.18-4: **Engine `peek`: records for a few ids without a full open.** Stage 1 of `docs/lazy-open-design.md`: decodes only the needed row blocks, using the file's own key section (no sidecar). Not yet exposed through the module or FFI. Tests compare it with `getByKeys` (MTG only); on real data 202612211006 (x86), 60 ids took about 85 ms. Not measured on a phone.
 - 2026-12-21, 0.0.18-3: **Design for on-demand block decode at launch.** `docs/lazy-open-design.md`; no code changes.
 
 ### Changed
