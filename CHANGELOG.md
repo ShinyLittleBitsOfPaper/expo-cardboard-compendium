@@ -14,6 +14,9 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+### Added
+- 2026-12-21, 0.0.18-3: **Design for on-demand block decode at launch.** `docs/lazy-open-design.md`; no code changes.
+
 ### Changed
 - 2026-12-13, 0.0.18-2: **Ingested bundles are archived.** `scripts/ingest-bundle.sh` moves the bundle to `~/Downloads/archive` after a successful ingest; a failed one leaves it in place. Verified with a throwaway HOME.
 
