@@ -41,6 +41,10 @@ fn matches_the_open_engine_across_blocks() {
     assert_eq!(Value::Array(got.clone()), want);
     assert!(got[0].is_object() && got[4].is_null() && got[7].is_null() && got[8].is_null());
     assert_eq!(peek(&coqd, &[]).unwrap(), Vec::<Value>::new());
+
+    // the same through the C ABI's dispatcher, which needs no open engine
+    let reply = coqe::ffi::call_json("peek", &json!({"coqd": coqd.to_str().unwrap(), "ids": ids}).to_string());
+    assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["ok"], Value::Array(got.clone()));
 }
 
 #[test]

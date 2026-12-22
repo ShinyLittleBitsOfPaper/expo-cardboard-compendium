@@ -91,6 +91,12 @@ export const rowsOf = (ids: string[]) => call<(Row | null)[]>('rowsOf', { ids })
 export const getByKeys = (ids: string[], o: { prices?: boolean } = {}) => call<(Card | null)[]>('getByKeys', { ids, ...o });
 export const getByScryfallIds = getByKeys;
 /**
+ * `getByKeys` (without prices) read straight from the data file (after 0.0.18): needs no open engine and does not wait behind a
+ * running `open`, so an app can fill its first screen during a slow launch. `coqd` is `dataPaths(dir).coqd`. Absent on
+ * older modules; throws when the file is missing or unreadable, and the caller then just waits for `open`.
+ */
+export const peek = (coqd: string, ids: string[]) => call<(Card | null)[]>('peek', { coqd, ids });
+/**
  * Rows whose primary-table text columns equal each key tuple (0.0.15-2), one pass over the dataset however many keys:
  * `out[i]` lists key i's rows (empty when none). Keys are folded like the dialect's columns unless `fold: false`.
  * MTG: `rowsByText(['set_f', 'cn_f'], [['neo', '266'], ...])` = printings by set code + collector number.

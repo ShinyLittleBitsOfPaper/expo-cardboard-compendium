@@ -1,4 +1,4 @@
-# Fast first page: on-demand block decode (stage 1 done)
+# Fast first page: on-demand block decode (stages 1 and 3 done)
 
 ## Problem
 slbop on a TCL T602DL: native open 2.9 s before the first collection page can draw (decode 2.0 s, sha 0.45 s
@@ -42,7 +42,7 @@ Records matched `getByKeys` exactly in each run. Phone times are not measured.
 0. slbop: call the native open before the memory diagnostic; log overlay attach times. Done.
 1. Engine: `peek`, equality test, `examples/peek_bench.rs`. Done.
 2. Dropped (no sidecar).
-3. Module API (absent on old modules), then slbop uses it in the first-page hydrate while the open is pending.
+3. Module API `peek` (absent on old modules); slbop uses it in the first-page hydrate while the open is pending. Done; needs a module release.
 4. TCL release log: compare time to first page.
 
 Not doing now: packed string columns, a decoded cache file, per-column loading.

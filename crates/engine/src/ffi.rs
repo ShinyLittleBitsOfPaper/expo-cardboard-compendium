@@ -36,6 +36,9 @@ fn dispatch(method: &str, args: &str) -> (Result<Value, String>, Option<Timing>)
     if let Some(r) = crate::files::call(method, &a) {
         return (r, None); // stateless helpers: no engine (or its lock) needed
     }
+    if method == "peek" {
+        return (peek_call(&a), None); // reads the file itself: must not wait behind a running `open`
+    }
     let holder = HOLDER.lock().map(|h| h.clone()).unwrap_or_default();
     let queued = Instant::now();
     let mut g = ENGINE.lock().unwrap_or_else(|p| p.into_inner());
@@ -64,6 +67,14 @@ fn dispatch(method: &str, args: &str) -> (Result<Value, String>, Option<Timing>)
     let run_ms = started.elapsed().as_millis() as u64;
     HOLDER.lock().unwrap_or_else(|p| p.into_inner()).clear();
     (r, Some(Timing { wait_ms, run_ms, holder }))
+}
+
+/// `peek {coqd, ids}`: see [`crate::peek`].
+fn peek_call(a: &Value) -> Result<Value, String> {
+    let coqd = a.get("coqd").and_then(Value::as_str).ok_or("missing coqd")?;
+    let ids = a.get("ids").and_then(Value::as_array).ok_or("missing ids")?;
+    let ids = ids.iter().map(|v| v.as_str().map(str::to_string).ok_or("ids must be strings")).collect::<Result<Vec<_>, _>>()?;
+    crate::peek::peek(Path::new(coqd), &ids).map(Value::Array)
 }
 
 pub fn call_json(method: &str, args: &str) -> String {

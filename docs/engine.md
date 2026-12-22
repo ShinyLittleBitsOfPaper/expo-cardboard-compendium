@@ -14,6 +14,7 @@ updates. The only native entry point is the C ABI in `ffi.rs`: `coqe_call(method
 | `getPrices` | `rows[]` | MTGJSON retail prices per row from the `prices` overlay, Scryfall-shaped: `{usd, usd_foil, usd_etched, eur, eur_foil, eur_etched}` (strings, `null` = no price); `null` for an unknown row. `getRecords` / `search {cards:true}` take `prices: true` to add the same object as `card.prices` |
 | `rowsOf` | `ids[]` | row (or `null`) per Scryfall id, in order |
 | `getByKeys` (alias `getByScryfallIds`) | `ids[]`, `prices?` | record (or `null`) per id, in order |
+| `peek` | `coqd`, `ids[]` | as `getByKeys` without prices, read from the file: needs no `open`, does not wait for the engine lock |
 | `registerRows` / `dropSet` | `name`, `rows[]` / `name` | scope from rows (`{resolved, unknown}`; removed or out-of-range rows count as unknown) / remove it |
 | `saveSets` / `loadSets` | `path` | persist all scopes (with the dataset epoch) / load them back: `{loaded}`; another epoch, a missing or bad file loads 0, so re-register from your own data |
 | `detachOverlay` | `id` | removes it again |
