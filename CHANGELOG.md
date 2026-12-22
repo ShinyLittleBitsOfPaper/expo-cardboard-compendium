@@ -14,6 +14,9 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+### Added
+- 2026-12-22, 0.0.19-2: **Audit of what search reads from `.coqd`.** New `docs/coqi-only-search-audit.md`: columns, blockers and verdict for coqi-only search. Code reading only, no code change, nothing measured.
+
 ## 0.0.19 - 2026-12-21
 
 ### Added
