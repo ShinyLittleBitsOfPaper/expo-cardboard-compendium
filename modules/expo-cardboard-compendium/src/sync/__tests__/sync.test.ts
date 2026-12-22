@@ -156,6 +156,16 @@ function world(rel: Release) {
           fs.delete(from);
         }
       },
+      async commitPair(coqdFrom, coqiFrom, coqd, coqi) {
+        const d = fs.get(coqdFrom);
+        const i = fs.get(coqiFrom);
+        if (!d || !i) throw new Error('commit: missing file');
+        fs.set(coqd, d);
+        fs.set(coqi, i);
+        fs.delete(coqdFrom);
+        fs.delete(coqiFrom);
+        log.push('commitPair');
+      },
       async removeFile(p) {
         fs.delete(p);
       },
@@ -258,7 +268,7 @@ test('sync: next day applies the patch chain to the file (no engine lock, no ind
   w.log.length = 0;
   const r = await runSync(w.deps, { dir: DIR });
   assert.deepEqual([r.status, r.patches, r.overlays], ['patched', 2, 'updated']);
-  assert.deepEqual(w.log.filter((l) => !l.startsWith('GET')), ['DL cards-S1-to-S2.coqp', 'patchFile cards', 'DL cards-S2-to-S3.coqp', 'patchFile cards', 'DL prices-P3.coqd']);
+  assert.deepEqual(w.log.filter((l) => !l.startsWith('GET')), ['DL cards-S1-to-S2.coqp', 'patchFile cards', 'DL cards-S2-to-S3.coqp', 'patchFile cards', 'DL cards-S3.coqi.zst', 'commitPair', 'DL prices-P3.coqd']);
   assert.deepEqual(w.fs.get(P.coqd), dataset(3, 5000));
   assert.deepEqual(JSON.parse(w.text.get(P.state)!), state(3));
   assert.deepEqual(noTemp(w.fs), []);
@@ -279,15 +289,29 @@ test('sync: a corrupt patch falls back to the full files', async () => {
   assert.deepEqual(JSON.parse(w.text.get(P.state)!), state(2));
 });
 
-test('sync: a failed index delta is tolerated (index is rebuilt on demand)', async () => {
+const indexOf = (day: number) => Buffer.concat([Buffer.from('IDX:'), dataset(day, 5000)]);
+
+test('sync: without a usable index delta the full index is downloaded', async () => {
   const w = world(release(1));
   await runSync(w.deps, { dir: DIR });
-  const rel = release(2, { chainFrom: [1] });
-  rel.files.delete(resolve(rel.manifest).index.patches[0].patch.url);
-  w.setRelease(rel);
+  w.setRelease(release(2, { chainFrom: [1], noDelta: true }));
   const r = await runSync(w.deps, { dir: DIR });
   assert.deepEqual([r.status, r.patches], ['patched', 1]);
   assert.deepEqual(w.fs.get(P.coqd), dataset(2, 5000));
+  assert.deepEqual(w.fs.get(P.coqi), indexOf(2));
+});
+
+test('sync: when no matching index can be fetched the old pair and state stay', async () => {
+  const w = world(release(1));
+  await runSync(w.deps, { dir: DIR });
+  const rel = release(2, { chainFrom: [1], noDelta: true });
+  rel.files.delete(resolve(rel.manifest).index.file.url);
+  w.setRelease(rel);
+  await assert.rejects(runSync(w.deps, { dir: DIR }), /404/);
+  assert.deepEqual(w.fs.get(P.coqd), dataset(1, 5000));
+  assert.deepEqual(w.fs.get(P.coqi), indexOf(1));
+  assert.deepEqual(JSON.parse(w.text.get(P.state)!), state(1));
+  assert.deepEqual(noTemp(w.fs), []);
 });
 
 test('sync: a corrupt full download throws and leaves the old data alone', async () => {
@@ -454,7 +478,7 @@ test('attachLocalOverlays: attaches the tracked overlays without opening the dat
   await assert.rejects(attachLocalOverlays(world(release(1)).deps, '/nowhere'), /run sync first/);
 });
 
-test('sync: patch chain also patches the index with the published deltas (no rebuild on open)', async () => {
+test('sync: patch chain also patches the index with the published deltas ', async () => {
   const w = world(release(1));
   await runSync(w.deps, { dir: DIR });
   w.setRelease(release(3, { chainFrom: [1, 2] }));
@@ -474,10 +498,9 @@ test('sync: patch chain also patches the index with the published deltas (no reb
   assert.deepEqual(noTemp(w.fs), []);
 });
 
-test('sync: a failing index delta leaves the old index (engine rebuilds) and does not fail the sync', async () => {
+test('sync: a failing index delta falls back to the full index', async () => {
   const w = world(release(1));
   await runSync(w.deps, { dir: DIR });
-  const before = w.fs.get(P.coqi)!;
   w.setRelease(release(3, { chainFrom: [1, 2] }));
   w.deps.engine.patchIndexFile = async () => {
     throw new Error('delta base hash mismatch');
@@ -485,6 +508,6 @@ test('sync: a failing index delta leaves the old index (engine rebuilds) and doe
   const r = await runSync(w.deps, { dir: DIR });
   assert.deepEqual([r.status, r.patches, r.fallbackError], ['patched', 2, undefined]);
   assert.deepEqual(w.fs.get(P.coqd), dataset(3, 5000));
-  assert.deepEqual(w.fs.get(P.coqi), before);
+  assert.deepEqual(w.fs.get(P.coqi), indexOf(3));
   assert.deepEqual(noTemp(w.fs), []);
 });

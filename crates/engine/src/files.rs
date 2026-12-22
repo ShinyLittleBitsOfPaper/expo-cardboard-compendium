@@ -66,6 +66,41 @@ pub fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::rename(from, to).map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
 }
 
+static PAIR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Held while the dataset + index pair is being swapped or read.
+pub(crate) fn lock_pair() -> std::sync::MutexGuard<'static, ()> {
+    PAIR.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn next_of(p: &Path) -> std::path::PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".next");
+    s.into()
+}
+
+/// Replace a dataset and its index as one unit. Both are first renamed to `<target>.next`, index first; from the moment
+/// `<coqd>.next` exists the swap counts as decided, and `finish_commit` (run by every open) completes it after a crash.
+pub fn commit_pair(coqd_from: &Path, coqi_from: &Path, coqd: &Path, coqi: &Path) -> Result<(), String> {
+    let _pair = lock_pair();
+    finish_commit(coqd, coqi)?; // never overwrite half of an unfinished swap
+    move_file(coqi_from, &next_of(coqi))?;
+    move_file(coqd_from, &next_of(coqd))?;
+    finish_commit(coqd, coqi)
+}
+
+/// Complete a decided swap. A lone `<coqi>.next` (crash before the swap was decided) is ignored. Caller holds `lock_pair`.
+pub(crate) fn finish_commit(coqd: &Path, coqi: &Path) -> Result<(), String> {
+    let (next_d, next_i) = (next_of(coqd), next_of(coqi));
+    if next_d.exists() {
+        if next_i.exists() {
+            move_file(&next_i, coqi)?;
+        }
+        move_file(&next_d, coqd)?;
+    }
+    Ok(())
+}
+
 /// Apply a `.coqp` to the dataset at `path`, writing the result to `out` (via `<out>.part`, then renamed). Needs no open engine,
 /// so overlays (prices) can be patched without loading the card data. Returns (sha256 hex, size) of the output.
 pub fn patch_file(path: &Path, patch: &Path, out: &Path) -> Result<(String, u64), String> {
@@ -92,8 +127,7 @@ pub fn patch_file_stats(path: &Path, patch: &Path, out: &Path) -> Result<(String
 }
 
 /// Apply a `.coqid` index delta to the `.coqi` at `path`, writing the result to `out` (via `<out>.part`, then renamed). Needs no open
-/// engine (0.0.8-3): the sync uses it so the next open finds an index that matches the patched dataset instead of rebuilding it
-/// (10 s on a phone). Fails unless the delta's base hash is `path`'s hash and its result hash verifies. Returns (sha256 hex, size).
+/// engine (0.0.8-3): the sync uses it so the next open finds an index that matches the patched dataset . Fails unless the delta's base hash is `path`'s hash and its result hash verifies. Returns (sha256 hex, size).
 pub fn patch_index_file(path: &Path, delta: &Path, out: &Path) -> Result<(String, u64), String> {
     let old = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let d = std::fs::read(delta).map_err(|e| format!("{}: {e}", delta.display()))?;
@@ -108,7 +142,7 @@ pub fn patch_index_file(path: &Path, delta: &Path, out: &Path) -> Result<(String
     Ok((hex(&Sha256::digest(&new)), new.len() as u64))
 }
 
-/// `sha256File {path}`, `unzstFile {path, out}`, `patchFile {path, patch, out}`, `patchIndexFile {path, delta, out}`, `moveFile {from, to}` (atomic replace), `removeFile {path}` (missing is fine); `None` when `method` is not a file helper.
+/// `sha256File {path}`, `unzstFile {path, out}`, `patchFile {path, patch, out}`, `patchIndexFile {path, delta, out}`, `moveFile {from, to}` (atomic replace), `commitPair {coqdFrom, coqiFrom, coqd, coqi}`, `removeFile {path}` (missing is fine); `None` when `method` is not a file helper.
 pub fn call(method: &str, a: &Value) -> Option<Result<Value, String>> {
     let s = |k: &str| a.get(k).and_then(Value::as_str).ok_or(format!("missing {k}"));
     match method {
@@ -127,6 +161,11 @@ pub fn call(method: &str, a: &Value) -> Option<Result<Value, String>> {
                 .map(|(h, n)| json!({"sha256": h, "size": n})),
         ),
         "moveFile" => Some(s("from").and_then(|f| s("to").and_then(|t| move_file(Path::new(f), Path::new(t)))).map(|_| Value::Null)),
+        "commitPair" => Some(
+            s("coqdFrom")
+                .and_then(|a| s("coqiFrom").and_then(|b| s("coqd").and_then(|c| s("coqi").and_then(|d| commit_pair(Path::new(a), Path::new(b), Path::new(c), Path::new(d))))))
+                .map(|_| Value::Null),
+        ),
         "removeFile" => Some(s("path").and_then(|p| match std::fs::remove_file(p) {
             Ok(()) => Ok(Value::Null),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),

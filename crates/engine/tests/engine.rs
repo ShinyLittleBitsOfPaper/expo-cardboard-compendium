@@ -28,19 +28,17 @@ fn open_search_cards_scope_and_ffi() {
     let (coqd, coqi_p) = (dir.join("c.coqd"), dir.join("c.coqi"));
     std::fs::write(&coqd, &bytes).unwrap();
 
+    // a missing or foreign index is refused, never built
+    assert!(Engine::open(&coqd, Some(&coqi_p)).err().unwrap().contains("search index unusable"));
+    assert!(!coqi_p.exists());
+    let mut other = coqc::build_index_file(&bytes).unwrap();
+    other[6..38].copy_from_slice(&[1u8; 32]);
+    std::fs::write(&coqi_p, other).unwrap();
+    assert!(Engine::open(&coqd, Some(&coqi_p)).err().unwrap().contains("another dataset"));
+    assert_eq!(Engine::open(&coqd, None).unwrap().info()["index"], "built");
+    coqe::write_index(&coqd, &coqi_p).unwrap();
     let mut e = Engine::open(&coqd, Some(&coqi_p)).unwrap();
-    assert_eq!(e.info()["index"], "built");
-    assert!(coqi_p.exists(), "index persisted");
-    let e2 = Engine::open(&coqd, Some(&coqi_p)).unwrap();
-    assert_eq!(e2.info()["index"], "coqi");
-    // a .coqs for a different dataset is ignored and rebuilt
-    {
-        // a .coqi built for a different dataset (other hash in the header) is ignored and rebuilt
-        let mut other = coqc::build_index_file(&bytes).unwrap();
-        other[6..38].copy_from_slice(&[1u8; 32]);
-        std::fs::write(&coqi_p, other).unwrap();
-    }
-    assert_eq!(Engine::open(&coqd, Some(&coqi_p)).unwrap().info()["index"], "built");
+    assert_eq!(e.info()["index"], "coqi");
 
     let r = e.call("search", &json!({"query": "bolt", "cards": true, "limit": 5})).unwrap();
     let n = r["total"].as_u64().unwrap();
@@ -82,6 +80,7 @@ fn patch_then_index_delta_matches_fresh_build() {
     let ((ab, _), (bb, _)) = (write(&a).unwrap(), write(&b).unwrap());
     let (coqd, coqi_p) = (dir.join("c.coqd"), dir.join("c.coqi"));
     std::fs::write(&coqd, &ab).unwrap();
+    coqe::write_index(&coqd, &coqi_p).unwrap();
     let mut e = Engine::open(&coqd, Some(&coqi_p)).unwrap();
     let before = e.call("search", &json!({"query": "include:extras"})).unwrap()["total"].as_u64().unwrap();
 
@@ -103,13 +102,48 @@ fn patch_then_index_delta_matches_fresh_build() {
     let after = e.call("search", &json!({"query": "include:extras"})).unwrap()["total"].as_u64().unwrap();
     assert!(after > before);
 
-    // skipping the delta is safe: a stale index is rebuilt on the next search
+    // skipping the delta: searches fail instead of rebuilding
     std::fs::write(&coqd, &ab).unwrap();
     std::fs::write(&coqi_p, &fa).unwrap();
     let mut e = Engine::open(&coqd, Some(&coqi_p)).unwrap();
     e.call("applyPatch", &json!({"path": pp})).unwrap();
-    assert_eq!(e.call("search", &json!({"query": "include:extras"})).unwrap()["total"].as_u64().unwrap(), after);
-    assert_eq!(e.info()["index"], "built");
+    assert!(e.call("search", &json!({"query": "include:extras"})).unwrap_err().contains("search index unusable"));
+}
+
+#[test]
+fn interrupted_pair_swap_is_finished_by_open() {
+    let dir = tmp("swap");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, _) = compile(&fx("sample_a.jsonl"), None, &opts()).unwrap();
+    let (b, _) = compile(&fx("sample_b.jsonl"), Some(&a), &opts()).unwrap();
+    let ((ab, _), (bb, _)) = (write(&a).unwrap(), write(&b).unwrap());
+    let (fa, fb) = (coqc::build_index_file(&ab).unwrap(), coqc::build_index_file(&bb).unwrap());
+    let (coqd, coqi_p) = (dir.join("c.coqd"), dir.join("c.coqi"));
+    let (next_d, next_i) = (dir.join("c.coqd.next"), dir.join("c.coqi.next"));
+    let put = |p: &std::path::Path, b: &[u8]| std::fs::write(p, b).unwrap();
+    let open = || Engine::open(&coqd, Some(&coqi_p)).unwrap();
+    // only the index staged: not decided, old pair stays
+    put(&coqd, &ab);
+    put(&coqi_p, &fa);
+    put(&next_i, &fb);
+    open();
+    assert_eq!(std::fs::read(&coqd).unwrap(), ab);
+    // both staged, nothing swapped
+    put(&next_d, &bb);
+    open();
+    assert_eq!((std::fs::read(&coqd).unwrap(), std::fs::read(&coqi_p).unwrap()), (bb.clone(), fb.clone()));
+    // index swapped, dataset not
+    put(&coqd, &ab);
+    put(&next_d, &bb);
+    open();
+    assert_eq!(std::fs::read(&coqd).unwrap(), bb);
+    // the call the sync uses
+    put(&dir.join("d.part"), &ab);
+    put(&dir.join("i.part"), &fa);
+    coqe::files::commit_pair(&dir.join("d.part"), &dir.join("i.part"), &coqd, &coqi_p).unwrap();
+    open();
+    assert_eq!(std::fs::read(&coqd).unwrap(), ab);
+    assert!(!next_d.exists() && !next_i.exists());
 }
 
 #[test]
@@ -177,6 +211,7 @@ fn price_overlay_attach_search_and_patch_file() {
     let (b1, b2) = (p1.encode().unwrap(), p2.encode().unwrap());
     std::fs::write(&pr, &b1).unwrap();
 
+    coqe::write_index(&coqd, &coqi_p).unwrap();
     let mut e = Engine::open(&coqd, Some(&coqi_p)).unwrap();
     // without the overlay a price query says so instead of matching nothing
     assert!(e.call("search", &json!({"query": "usd>1"})).unwrap_err().contains("prices overlay"));
@@ -232,6 +267,7 @@ fn batch_lookups_and_persistent_sets() {
     let (bytes, _) = write(&a).unwrap();
     let (coqd, coqi_p, sp) = (dir.join("c.coqd"), dir.join("c.coqi"), dir.join("sets.json"));
     std::fs::write(&coqd, &bytes).unwrap();
+    coqe::write_index(&coqd, &coqi_p).unwrap();
     let mut e = Engine::open(&coqd, Some(&coqi_p)).unwrap();
     let cards = e.call("search", &json!({"query": "include:extras", "limit": 3, "cards": true})).unwrap();
     let ids: Vec<String> = cards["cards"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
@@ -262,6 +298,7 @@ fn batch_lookups_and_persistent_sets() {
     assert_eq!((r["resolved"].as_u64(), r["unknown"].as_u64()), (Some(2), Some(1)));
     assert_eq!(e.call("search", &json!({"query": "include:extras", "scope": "mine"})).unwrap()["total"], 2);
     e.call("saveSets", &json!({"path": sp})).unwrap();
+    coqe::write_index(&coqd, &coqi_p).unwrap();
     let mut e2 = Engine::open(&coqd, Some(&coqi_p)).unwrap();
     assert!(e2.call("search", &json!({"query": "x", "scope": "mine"})).is_err());
     assert_eq!(e2.call("loadSets", &json!({"path": sp})).unwrap()["loaded"], 1);
@@ -294,6 +331,7 @@ fn art_hash_match() {
     hashes[1] = Some(ha);
     hashes[2] = Some(hb);
     std::fs::write(&ov, ArtHashTable { cards_epoch: st.epoch, date: 20261107, hashes }.encode().unwrap()).unwrap();
+    coqe::write_index(&coqd, &coqi_p).unwrap();
     let mut e = Engine::open(&coqd, Some(&coqi_p)).unwrap();
     assert!(e.call("matchArtHash", &json!({"rows": [0], "hashes": ["0000000000000000"]})).unwrap_err().contains("arthash overlay"));
     e.call("attachOverlay", &json!({"id": "arthash", "path": ov})).unwrap();

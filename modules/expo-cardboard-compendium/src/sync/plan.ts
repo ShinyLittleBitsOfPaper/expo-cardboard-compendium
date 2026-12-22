@@ -21,7 +21,7 @@ export interface LocalState {
 
 export type FullReason = 'no_local_data' | 'epoch_changed' | 'hash_mismatch' | 'chain_broken' | 'patches_not_smaller' | 'fallback';
 
-/** One base patch with the index delta that goes with it (null: the index is rebuilt on the device). */
+/** One base patch with the index delta that goes with it (null: the full index is downloaded). */
 export interface CardStep {
   patch: Link;
   indexDelta: Link | null;
@@ -77,6 +77,12 @@ export function cardSteps(cards: Dataset, index: Dataset, links: Link[]): CardSt
   return links.map((patch) => ({ patch, indexDelta: index.patches.find((x) => x.from === patch.from && x.to === patch.to) ?? null }));
 }
 
+/** Download size of a patch chain: without a delta for every step, the full index replaces the deltas. */
+function cardPatchBytes(steps: CardStep[], index: Dataset): number {
+  const data = steps.reduce((n, s) => n + s.patch.patch.size, 0);
+  return data + (steps.every((s) => s.indexDelta) ? steps.reduce((n, s) => n + s.indexDelta!.patch.size, 0) : index.file.size);
+}
+
 function planCards(m: Manifest, local: LocalState | null): CardsPlan {
   const { cards, index } = resolve(m);
   if (!local) return { kind: 'full', reason: 'no_local_data' };
@@ -87,8 +93,7 @@ function planCards(m: Manifest, local: LocalState | null): CardsPlan {
   const links = walk(cards.patches, local.cardsStamp, cards.stamp);
   if (!links) return { kind: 'full', reason: 'chain_broken' };
   const steps = cardSteps(cards, index, links);
-  // A missing index delta means the index is rebuilt on the device, so count only what would be downloaded.
-  const patchBytes = steps.reduce((n, s) => n + s.patch.patch.size + (s.indexDelta?.patch.size ?? 0), 0);
+  const patchBytes = cardPatchBytes(steps, index);
   if (patchBytes >= cards.file.size + index.file.size) return { kind: 'full', reason: 'patches_not_smaller' };
   return { kind: 'patch', steps };
 }
@@ -111,7 +116,7 @@ export function planBytes(m: Manifest, p: Plan): number {
   const { cards, index, overlays } = resolve(m);
   let n = 0;
   if (p.cards.kind === 'full') n += cards.file.size + index.file.size;
-  if (p.cards.kind === 'patch') n += p.cards.steps.reduce((a, s) => a + s.patch.patch.size + (s.indexDelta?.patch.size ?? 0), 0);
+  if (p.cards.kind === 'patch') n += cardPatchBytes(p.cards.steps, index);
   for (const d of overlays) {
     const op = p.overlays[d.id];
     if (op?.kind === 'full') n += d.file.size;

@@ -17,10 +17,12 @@ export interface EngineOps {
   unzstFile(path: string, out: string): Promise<{ sha256: string; size: number }>;
   /** Apply a .coqp to the file at `path`, writing `out`; needs no open engine (used for overlays). */
   patchFile(path: string, patch: string, out: string): Promise<{ sha256: string; size: number; ms?: number; reused?: number; encoded?: number }>;
-  /** Apply a .coqid to the .coqi at `path`, writing `out`; needs no open engine. Optional: without it the index is rebuilt on open. */
+  /** Apply a .coqid to the .coqi at `path`, writing `out`; needs no open engine. Optional: without it the full index is downloaded. */
   patchIndexFile?(path: string, delta: string, out: string): Promise<{ sha256: string; size: number }>;
   attachOverlay(id: string, path: string): Promise<unknown>;
   moveFile(from: string, to: string): Promise<void>;
+  /** Swap a dataset and its index in as one unit; an interrupted swap is completed by the next open. */
+  commitPair(coqdFrom: string, coqiFrom: string, coqd: string, coqi: string): Promise<void>;
   removeFile(path: string): Promise<void>;
 }
 
@@ -171,22 +173,32 @@ export async function runSync(deps: SyncDeps, o: SyncOptions): Promise<SyncResul
     await engine.moveFile(`${paths.state}.tmp`, paths.state);
   };
 
+  /** Download the published index and unpack it; returns the verified temp path. */
+  const fetchIndex = async (): Promise<string> => {
+    const z = await fetchVerified(index.file, 'cards.coqi.zst.part');
+    const out = tmp('cards.coqi.part');
+    const raw = await engine.unzstFile(z, out);
+    await engine.removeFile(z);
+    if (raw.sha256 !== index.raw!.sha256 || raw.size !== index.raw!.size) {
+      await engine.removeFile(out);
+      throw new Error('cards index: decompressed data failed verification');
+    }
+    return out;
+  };
+
   const fullCards = async () => {
     const total = 2;
     progress('cards', 1, total);
     const d = await fetchVerified(cards.file, 'cards.coqd.part');
     progress('index', 2, total);
-    const z = await fetchVerified(index.file, 'cards.coqi.zst.part');
-    const raw = await engine.unzstFile(z, tmp('cards.coqi.part'));
-    await engine.removeFile(z);
-    if (raw.sha256 !== index.raw!.sha256 || raw.size !== index.raw!.size) {
-      await engine.removeFile(tmp('cards.coqi.part'));
+    let i: string;
+    try {
+      i = await fetchIndex();
+    } catch (e) {
       await engine.removeFile(d);
-      throw new Error('cards index: decompressed data failed verification');
+      throw e;
     }
-    // Swap dataset first, then index: a crash in between leaves a stale index, which the engine rebuilds on open.
-    await engine.moveFile(d, paths.coqd);
-    await engine.moveFile(tmp('cards.coqi.part'), paths.coqi);
+    await engine.commitPair(d, i, paths.coqd, paths.coqi);
     // Overlays follow the card row ids: on a new epoch the ones on disk no longer match, so forget them.
     const keep = local && local.epoch === manifest.epoch ? local.overlays : {};
     await saveState({ epoch: manifest.epoch, cardsStamp: cards.stamp, cardsSha256: cards.file.sha256, overlays: keep });
@@ -196,20 +208,23 @@ export async function runSync(deps: SyncDeps, o: SyncOptions): Promise<SyncResul
    * Apply the dataset patch chain to the FILE on disk with the stateless `patchFile` helper, not through the open engine.
    * `engine.applyPatch` re-encodes (zstd) the whole dataset under the engine's global lock; on a phone that took 80 s
    * (slbop 0.46.0 production log) and every card lookup waited behind it. `patchFile` does the same work but holds no
-   * engine lock, so reads keep being served from the already-open dataset. The index is patched next (`patchIndex`); if that is
-   * not possible the engine rebuilds (and rewrites) `cards.coqi` on the next open because it no longer matches the dataset.
+   * engine lock, so reads keep being served from the already-open dataset. Nothing on disk is replaced until the matching
+   * index is ready too: the device never builds an index.
    */
   const notes: string[] = [];
   /**
-   * Best effort (0.0.8-3): bring `cards.coqi` to the new dataset with the published index deltas (each ~200 B to ~180 KB) instead of
-   * letting the engine rebuild it on the next open (10 s on a phone). Any miss (a step without a delta, a delta that does not apply,
-   * a result that is not the published index) leaves the old file in place, which the engine sees as stale and rebuilds: never an error.
+   * The new index from the published deltas (each ~200 B to ~180 KB), or null when they cannot produce it (a step without a
+   * delta, a delta that does not apply, a result that is not the published index): the caller downloads the full index.
    */
-  const patchIndex = async (chain: CardStep[]) => {
-    if (!engine.patchIndexFile) return void notes.push('index: not patched (engine has no patchIndexFile: native module older than the JS)');
+  const patchIndex = async (chain: CardStep[]): Promise<string | null> => {
+    const skip = (why: string) => {
+      notes.push(`index: ${why}; downloading the full index`);
+      return null;
+    };
+    if (!engine.patchIndexFile) return skip('engine has no patchIndexFile');
     const missing = chain.filter((s) => !s.indexDelta);
-    if (missing.length) return void notes.push(`index: not patched (no index delta for ${missing.map((s) => `${s.patch.from}->${s.patch.to}`).join(', ')})`);
-    const tIdx = Date.now();
+    if (missing.length) return skip(`no delta for ${missing.map((s) => `${s.patch.from}->${s.patch.to}`).join(', ')}`);
+    const t0 = Date.now();
     let from = paths.coqi;
     try {
       for (const [i, s] of chain.entries()) {
@@ -226,15 +241,16 @@ export async function runSync(deps: SyncDeps, o: SyncOptions): Promise<SyncResul
       }
       const got = await engine.sha256File(from);
       if (got.sha256 !== index.raw!.sha256 || got.size !== index.raw!.size) throw new Error('patched index does not match the published one');
-      await engine.moveFile(from, paths.coqi);
-      notes.push(`index: patched with ${chain.length} delta(s) in ${Date.now() - tIdx}ms`);
+      notes.push(`index: patched with ${chain.length} delta(s) in ${Date.now() - t0}ms`);
+      return from;
     } catch (e) {
-      notes.push(`index: patch failed, engine will rebuild (${e instanceof Error ? e.message : String(e)})`);
       if (from !== paths.coqi) await engine.removeFile(from);
+      return skip(`patch failed (${e instanceof Error ? e.message : String(e)})`);
     }
   };
 
-  const patchCards = async (chain: CardStep[]) => {
+  /** The verified temp path of the patched dataset; the one on disk is untouched. */
+  const patchCards = async (chain: CardStep[]): Promise<string> => {
     let from = paths.coqd;
     for (const [i, s] of chain.entries()) {
       progress(`patch ${s.patch.to}`, i + 1, chain.length);
@@ -254,9 +270,7 @@ export async function runSync(deps: SyncDeps, o: SyncOptions): Promise<SyncResul
       await engine.removeFile(from);
       throw new Error('patched dataset does not match the published file');
     }
-    await engine.moveFile(from, paths.coqd);
-    await saveState({ ...local!, cardsStamp: chain[chain.length - 1].patch.to, cardsSha256: got.sha256 });
-    await patchIndex(chain);
+    return from;
   };
 
   let status: SyncResult['status'] = 'up_to_date';
@@ -268,16 +282,29 @@ export async function runSync(deps: SyncDeps, o: SyncOptions): Promise<SyncResul
     status = 'full';
     reason = plan.cards.reason;
   } else if (plan.cards.kind === 'patch') {
+    const chain = plan.cards.steps;
+    let patched: string | null = null;
     try {
-      await patchCards(plan.cards.steps);
-      status = 'patched';
-      patches = plan.cards.steps.length;
+      patched = await patchCards(chain);
     } catch (e) {
       // A failed patch step (corrupt, wrong base) must not strand the user: fetch the full files instead.
       fallbackError = e instanceof Error ? e.message : String(e);
       await fullCards();
       status = 'full';
       reason = 'fallback';
+    }
+    if (patched !== null) {
+      let idx: string;
+      try {
+        idx = (await patchIndex(chain)) ?? (await fetchIndex());
+      } catch (e) {
+        await engine.removeFile(patched); // no matching index: keep the old pair
+        throw e;
+      }
+      await engine.commitPair(patched, idx, paths.coqd, paths.coqi);
+      await saveState({ ...local!, cardsStamp: chain[chain.length - 1].patch.to, cardsSha256: cards.file.sha256 });
+      status = 'patched';
+      patches = chain.length;
     }
   }
 

@@ -71,6 +71,7 @@ export const nativeDeps: SyncDeps = {
     patchIndexFile: (path, delta, out) => call('patchIndexFile', { path, delta, out }),
     attachOverlay: (id, path) => call('attachOverlay', { id, path }),
     moveFile: (from, to) => call('moveFile', { from, to }),
+    commitPair: (coqdFrom, coqiFrom, coqd, coqi) => call('commitPair', { coqdFrom, coqiFrom, coqd, coqi }),
     removeFile: (path) => call('removeFile', { path }),
   },
 };

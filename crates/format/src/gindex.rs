@@ -305,6 +305,12 @@ impl<'a> GIndex<'a> {
         Self::assemble(store, hooks, Parts::Borrowed(parts))
     }
 
+    /// Set the dialect's `Custom` evaluator without the `required()` column check of `with_parts`.
+    pub fn with_hooks(mut self, hooks: &'a dyn Hooks) -> Self {
+        self.hooks = Some(hooks);
+        self
+    }
+
     /// Attach overlay datasets (e.g. prices) for `Custom` predicates to read through [`GIndex::overlay`].
     pub fn with_overlays(mut self, overlays: Vec<(String, &'a Store)>) -> Self {
         self.overlays = overlays;

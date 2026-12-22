@@ -77,7 +77,7 @@ Single-line `-t:land` re-run (expect 37848) and the real-data timing loop again 
 
 ## S3b status (0.0.2-19, built)
 - `.coqi` v2 (`crates/format/src/coqi.rs`): header (magic, version 2, dataset SHA-256, section count + directory), meta section (table, column, kind, trigram id per column), one raw section per column, one per trigram table. `.coqid` delta = per-section row diff + posting diff; requires identical meta.
-- `GIndex::build_parts` (expensive) / `GIndex::with_parts` (cheap re-attach, validates column lengths against the tables). Engine keeps `IndexParts` and attaches per search; a mismatching or foreign `.coqi` is rebuilt.
+- `GIndex::build_parts` (expensive) / `GIndex::with_parts` (cheap re-attach, validates column lengths against the tables). Engine keeps `IndexParts` and attaches per search; a mismatching or foreign `.coqi` fails the open.
 - Trimmed auto text columns (6 MTG columns). `derive_store` reads the `Store` directly. Engine/CLI no longer need `Dataset`.
 - Not done: typed fast path for hot fields (only if real-data latency needs it), schema `ordered` enum flag, `.coqi` memory-mapping, S3c (delete `Dataset`, old `search.rs`/`coqs.rs`, `container.rs`; docs rewrite), S3d (regex, `is:`/`f:`/`pow`/`tou`).
 - Synthetic 120k: .coqi 20.57 MB raw, 2.05 MB zstd; build 1.32 s vs old 0.94 s; queries (ms, old/generic): bolt 0.21/0.45, t:creature 12.4/12.9, o:flying 8.3/10.3, mv>=5 5.3/6.6, s:lea 2.3/0.65, -t:land 11.9/12.8.

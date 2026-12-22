@@ -12,6 +12,7 @@ fn engine(name: &str) -> Engine {
     let d = std::env::temp_dir().join(format!("coqe-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("c.coqd"), &bytes).unwrap();
+    coqe::write_index(&d.join("c.coqd"), &d.join("c.coqi")).unwrap();
     Engine::open(&d.join("c.coqd"), Some(&d.join("c.coqi"))).unwrap()
 }
 

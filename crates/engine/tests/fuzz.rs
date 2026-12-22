@@ -186,8 +186,8 @@ fn engine_and_c_abi_survive_damaged_files_and_garbage_calls() {
     fuzz("engine open (damaged coqi)", &w.ia, 300, |b| {
         std::fs::write(&coqi_p, b).unwrap();
         if let Ok(mut e) = Engine::open(&coqd_p, Some(&coqi_p)) {
-            // a damaged index must be rebuilt, not trusted: searching still works
-            e.call("search", &json!({"query": "t:creature"})).expect("search after rebuild");
+            // an index that is accepted must be searchable
+            e.call("search", &json!({"query": "t:creature"})).expect("search with an accepted index");
         }
     });
     std::fs::write(&coqi_p, &w.ia).unwrap();

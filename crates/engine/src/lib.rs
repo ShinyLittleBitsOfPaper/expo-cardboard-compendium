@@ -3,11 +3,18 @@
 //! API (see docs/engine.md): `open`, `search`, `getRecords` (= `getCards`), `getByKey` (= `getByScryfallId`), `getByKeys`, `rowsOf`, `registerSet`, `registerRows`, `dropSet`, `saveSets`, `loadSets`,
 //! `applyPatch`, `applyIndexDelta`, `attachOverlay`, `detachOverlay`, `getPrices`, `info`. `Engine::call` is the JSON dispatcher the C ABI (`ffi`) and the Expo module use.
 //! The dataset is held as a columnar `Store` (no per-record structs); the index is loaded from the `.coqi` when its
-//! dataset hash matches and its columns fit the tables, otherwise rebuilt (and the `.coqi` rewritten).
+//! dataset hash matches and its columns fit the tables; otherwise the open fails (the engine never writes an index for an app).
 
 pub mod ffi;
 pub mod files;
 pub mod peek;
+
+/// Tooling: build the `.coqi` of a `.coqd`. Apps download theirs; the engine never writes one on open.
+pub fn write_index(coqd: &Path, coqi_path: &Path) -> Result<(), String> {
+    let mut e = Engine::open(coqd, None)?;
+    e.ensure_index()?;
+    write_atomic(coqi_path, &coqi::serialize(e.parts.as_ref().unwrap(), &e.store.schema, &e.dsha))
+}
 
 use coqc_format::dialect::Dialect;
 use coqc_format::gindex::{GIndex, IndexParts};
@@ -25,7 +32,7 @@ pub struct Engine {
     coqi_path: Option<PathBuf>,
     store: Store,
     dsha: [u8; 32],
-    /// None = stale (dataset changed since the index was made); rebuilt on the next search
+    /// None = stale (dataset changed since the index was made); searches fail (or rebuild, without a `.coqi` path)
     parts: Option<IndexParts>,
     by_id: HashMap<Vec<u8>, u32>,
     dialect: Box<dyn Dialect>,
@@ -101,11 +108,18 @@ fn str_list(a: &Value, k: &str) -> Result<Vec<String>, String> {
 }
 
 impl Engine {
-    /// Open a dataset and (optionally) its `.coqi`. A missing, unreadable or mismatching `.coqi` is rebuilt.
+    /// Open a dataset and its `.coqi`. With a `coqi` path (what apps do) the index is never built here: one that is missing,
+    /// damaged or made from another dataset is an error (`search index unusable`) and the caller must fetch a matching one.
+    /// Without a path the index is built in memory (tooling, tests).
     /// The dialect is picked from the dataset's schema id: `mtg` is the Magic dialect, any other schema is served by the
     /// schema-driven generic dialect ([`dialect_for`]).
     pub fn open(coqd: &Path, coqi_path: Option<&Path>) -> Result<Engine, String> {
-        // The whole file is read only to learn the schema id; free it BEFORE `open_with` reads it again (it used to stay alive
+        // an interrupted pair swap is finished first, and none may start while both files are being read
+        let _pair = files::lock_pair();
+        if let Some(coqi) = coqi_path {
+            files::finish_commit(coqd, coqi)?;
+        }
+        // The whole file is read only to learn the schema id; free it BEFORE `load_dataset` reads it again (it used to stay alive
         // for the whole open, i.e. two copies of the compressed dataset on top of the decoded store).
         let id = {
             let bytes = std::fs::read(coqd).map_err(|e| format!("{}: {e}", coqd.display()))?;
@@ -115,7 +129,8 @@ impl Engine {
         Self::open_with(coqd, coqi_path, dialect_for(&id))
     }
 
-    /// Like `open` with an explicit dialect (query syntax, derived columns, record JSON, key lookup).
+    /// Like `open` with an explicit dialect (query syntax, derived columns, record JSON, key lookup). Does not finish an
+    /// interrupted pair swap.
     pub fn open_with(coqd: &Path, coqi_path: Option<&Path>, dialect: Box<dyn Dialect>) -> Result<Engine, String> {
         let (store, dsha, by_id, mut phases) = load_dataset(coqd, dialect.as_ref())?;
         let primary = store.schema.tables.iter().position(|t| matches!(t.rel, Rel::Parent(_))).unwrap_or(0);
@@ -129,37 +144,40 @@ impl Engine {
             coqi_path: coqi_path.map(Path::to_path_buf),
             store, dsha, parts: None, by_id, sets: HashMap::new(), index_source: "none", open_phases: String::new(), primary, parent, overlays: Vec::new(),
         };
-        if let Some(p) = &e.coqi_path {
-            let t = std::time::Instant::now();
-            if let Ok(b) = std::fs::read(p) {
+        match e.coqi_path.clone() {
+            Some(p) => {
+                let bad = |why: String| format!("search index unusable ({}): {why}", p.display());
+                let t = std::time::Instant::now();
+                let b = std::fs::read(&p).map_err(|x| bad(x.to_string()))?;
                 let t_read = t.elapsed().as_millis();
                 let t = std::time::Instant::now();
-                if let Ok((parts, sha)) = coqi::deserialize(&b, &e.store.schema) {
-                    let t_des = t.elapsed().as_millis();
-                    let t = std::time::Instant::now();
-                    // attaching validates every column against the dataset's table sizes
-                    if sha == e.dsha && GIndex::with_parts(&e.store, Some(e.dialect.hooks()), &parts).is_ok() {
-                        phases.push_str(&format!(", coqi read {t_read}, deserialize {t_des}, attach {}", t.elapsed().as_millis()));
-                        e.parts = Some(parts);
-                        e.index_source = "coqi";
-                    }
+                let (parts, sha) = coqi::deserialize(&b, &e.store.schema).map_err(|x| bad(x.to_string()))?;
+                let t_des = t.elapsed().as_millis();
+                if sha != e.dsha {
+                    return Err(bad("made from another dataset".into()));
                 }
+                let t = std::time::Instant::now();
+                // Attaching validates every column against the dataset's table sizes. No hooks: an index published before a
+                // dialect column existed still opens, and only the queries that need the column fail until the next sync.
+                GIndex::with_parts(&e.store, None, &parts).map_err(bad)?;
+                phases.push_str(&format!(", coqi read {t_read}, deserialize {t_des}, attach {}", t.elapsed().as_millis()));
+                e.parts = Some(parts);
+                e.index_source = "coqi";
             }
+            None => e.ensure_index()?,
         }
         e.open_phases = phases;
-        e.ensure_index()?;
         Ok(e)
     }
 
+    /// Build the in-memory index of an engine opened without a `.coqi` path. With a path the index only ever comes from a file.
     fn ensure_index(&mut self) -> Result<(), String> {
         if self.parts.is_none() {
-            let spec = self.dialect.index_spec(&self.store)?;
-            let parts = GIndex::build_parts(&self.store, spec, STOP_FRACTION, STOP_MIN)?;
-            if let Some(p) = &self.coqi_path {
-                // best effort: a failed write only costs a rebuild next launch
-                let _ = write_atomic(p, &coqi::serialize(&parts, &self.store.schema, &self.dsha));
+            if self.coqi_path.is_some() {
+                return Err("search index unusable: stale after a dataset patch (apply the index delta)".into());
             }
-            self.parts = Some(parts);
+            let spec = self.dialect.index_spec(&self.store)?;
+            self.parts = Some(GIndex::build_parts(&self.store, spec, STOP_FRACTION, STOP_MIN)?);
             self.index_source = "built";
         }
         Ok(())
@@ -174,7 +192,7 @@ impl Engine {
         if let Some(name) = scope {
             q.scope = Some(self.sets.get(name).cloned().ok_or_else(|| format!("unknown set '{name}'"))?);
         }
-        let ix = GIndex::with_parts(&self.store, Some(self.dialect.hooks()), self.parts.as_ref().unwrap())?.with_overlays(ov);
+        let ix = GIndex::with_parts(&self.store, None, self.parts.as_ref().unwrap())?.with_hooks(self.dialect.hooks()).with_overlays(ov);
         let r = ix.search(&q)?;
         Ok(Page { total: r.total, rows: r.rows })
     }
@@ -411,12 +429,12 @@ impl Engine {
         write_atomic(&self.coqd_path, &new)?;
         let (store, dsha, by_id, _) = load_dataset(&self.coqd_path, self.dialect.as_ref())?;
         (self.store, self.dsha, self.by_id) = (store, dsha, by_id);
-        self.parts = None; // stale until an index delta is applied or the next search rebuilds
+        self.parts = None; // stale until an index delta is applied; searches fail until then
         self.index_source = "stale";
         Ok(())
     }
 
-    /// Apply a `.coqi` delta (after `apply_patch`). On any failure the index stays stale and is rebuilt on demand.
+    /// Apply a `.coqi` delta (after `apply_patch`). On any failure the index stays stale and searches fail.
     pub fn apply_index_delta(&mut self, delta_path: &Path) -> Result<(), String> {
         let p = self.coqi_path.clone().ok_or("no .coqi path configured")?;
         let old = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -426,7 +444,7 @@ impl Engine {
         if sha != self.dsha {
             return Err("index delta targets a different dataset (apply the dataset patch first)".into());
         }
-        GIndex::with_parts(&self.store, Some(self.dialect.hooks()), &parts)?;
+        GIndex::with_parts(&self.store, None, &parts)?;
         write_atomic(&p, &new)?;
         self.parts = Some(parts);
         self.index_source = "delta";
@@ -539,7 +557,7 @@ impl Engine {
                     keys.into_iter().map(|k| k.iter().map(|v| fold(v)).collect()).collect()
                 };
                 self.ensure_index()?;
-                let ix = GIndex::with_parts(&self.store, Some(self.dialect.hooks()), self.parts.as_ref().unwrap())?;
+                let ix = GIndex::with_parts(&self.store, None, self.parts.as_ref().unwrap())?.with_hooks(self.dialect.hooks());
                 let refs: Vec<&str> = fields.iter().map(String::as_str).collect();
                 Ok(json!(ix.rows_by_text(&refs, &keys)?))
             }

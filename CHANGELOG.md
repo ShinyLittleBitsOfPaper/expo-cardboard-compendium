@@ -14,6 +14,9 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+### Changed
+- 2026-12-22, 0.0.19-3: **The device never builds the search index; dataset and index are swapped as one unit.** `open` with a `.coqi` fails with `search index unusable` instead of rebuilding. New `commitPair` (crash-safe swap). `sync` downloads the full index when deltas are missing or fail, and keeps the old pair if it cannot. An index lacking a newer dialect column still opens; only queries needing it fail. `open`'s TS signature now requires `coqi`. Apps should re-sync on that error. Verified: `cargo test` (103) and module tests (27); not verified on a device.
+
 ### Added
 - 2026-12-22, 0.0.19-2: **Audit of what search reads from `.coqd`.** New `docs/coqi-only-search-audit.md`: columns, blockers and verdict for coqi-only search. Code reading only, no code change, nothing measured.
 

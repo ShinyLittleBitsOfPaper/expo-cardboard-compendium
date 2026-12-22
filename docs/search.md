@@ -11,7 +11,7 @@ Parser: `crates/mtg/src/parse.rs` (`parse(&str) -> Query`, the Scryfall query tr
   columns (folded text, colour masks, numbers, flags) and `Custom` predicates (`IndexSpec`, `Hooks`). The MTG dialect also lists the
   schema `Text` columns it never searches by name (`SKIP_AUTO`), so no folded copy or trigram table is built for them.
 - **The index is derived at compile time and shipped** as `.coqi` (below). The engine attaches it to the loaded `Store` with
-  `GIndex::with_parts` (cheap: liveness and parent maps only). A missing, foreign (other dataset hash) or mis-sized `.coqi` is rebuilt
+  `GIndex::with_parts` (cheap: liveness and parent maps only). A missing, foreign (other dataset hash) or mis-sized `.coqi` is an error (the engine never rebuilds a `.coqi` it was given)
   with `GIndex::build_parts` and rewritten.
 - Queries are evaluated as **bitsets over primary-table rows** (MTG: printings). Oracle predicates compute oracle matches and lift them
   through the printing's `Ref`; `not` is relative to live (non-tombstone) rows.
@@ -79,7 +79,7 @@ S3d additions (0.0.2-23):
 - `kw:`/`keyword:` (exact, case-insensitive), `a:`/`artist:`, `ft:`/`flavor:` (substring scan of top-level printing fields; face-level artist/flavor not covered;
   `ft:` is the slowest, ~70 ms on 120k rows desktop), `order:mv`.
 - Index: four new derived columns (+1.15 MB raw, +0.1 MB zstd on synthetic 120k; old queries unchanged). `Hooks::required` makes an index built by an
-  older version fail to attach, so the engine rebuilds it.
+  older version fail to attach, so opening it fails (MTG hook columns are checked per query instead).
 Not done: price predicates (`usd>1`; prices are outside the indexed store, wait for the overlay stage S4), `in:`, `has:`, `lang:`, `b:`/`st:`,
 `wm:`, `unique:art`, `prefer:` beyond oldest/newest, tagger `is:` (fetchland...).
 Default hiding (Scryfall): layout vanguard/planar/scheme/phenomenon/art_series, set_type memorabilia and promo_types `playtest`

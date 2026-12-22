@@ -6,7 +6,7 @@ updates. The only native entry point is the C ABI in `ffi.rs`: `coqe_call(method
 
 | Method | Args | Result |
 |---|---|---|
-| `open` | `coqd`, `coqi?` | info. `.coqi` used only if its header dataset hash matches the `.coqd`; otherwise rebuilt and rewritten |
+| `open` | `coqd`, `coqi?` | info. With `coqi`, fails with `search index unusable` unless it was built from this `.coqd` (the engine never writes one); without, the index is built in memory (tooling) |
 | `search` | `query`, `limit?`, `offset?`, `scope?`, `cards?` | `{total, rows, cards?}`; rows are printing rows (stable, append-only) |
 | `getRecords` (alias `getCards`) | `rows[]` | record JSON per row (MTG: card JSON; `null` if tombstoned/out of range) |
 | `getByKey` (alias `getByScryfallId`) | `key` (or `id`) | record by natural key (MTG: Scryfall id) or `null` |
@@ -20,8 +20,8 @@ updates. The only native entry point is the C ABI in `ffi.rs`: `coqe_call(method
 | `detachOverlay` | `id` | removes it again |
 | `registerSet` | `name`, `ids[]` | `{resolved, unknown}`; later `search {scope: name}` can only match those printings |
 | `applyPatch` | `path` (.coqp) | replaces the .coqd atomically; index marked `stale` |
-| `sha256File` / `unzstFile` / `patchFile` / `patchIndexFile` / `moveFile` / `removeFile` | `path` (`out`, `patch`, `from`/`to`) | stateless (no open engine): streamed SHA-256, zstd decompress to a file, atomic replace, delete (missing is fine); used by `sync()`; `patchFile {path, patch, out}` applies a `.coqp` to a file without an open engine (overlay updates); `patchIndexFile {path, delta, out}` applies a `.coqid` to a `.coqi` the same way, so the index matches the patched dataset without a rebuild on open |
-| `applyIndexDelta` | `path` (.coqid) | refused unless it targets the current dataset hash; on failure the next search rebuilds |
+| `sha256File` / `unzstFile` / `patchFile` / `patchIndexFile` / `moveFile` / `removeFile` | `path` (`out`, `patch`, `from`/`to`) | stateless (no open engine): streamed SHA-256, zstd decompress to a file, atomic replace, delete (missing is fine); used by `sync()`; `patchFile {path, patch, out}` applies a `.coqp` to a file without an open engine (overlay updates); `patchIndexFile {path, delta, out}` applies a `.coqid` to a `.coqi` the same way, so the index matches the patched dataset; `commitPair {coqdFrom, coqiFrom, coqd, coqi}` swaps a dataset and its index in as one unit (staged as `.next`, completed by the next `open` after a crash) |
+| `applyIndexDelta` | `path` (.coqid) | refused unless it targets the current dataset hash; until it succeeds, searches fail |
 | `info` / `close` | | |
 
 Notes

@@ -18,7 +18,7 @@ Cheap, no row blocks needed: schema, meta (dicts incl. `formats`, epoch, props) 
 (replace `by_id` for `rowsOf`, `registerSet`, as `peek` does). `rows_by_text` uses only derived columns.
 Price predicates read the `prices` overlay, not the card `.coqd`.
 
-Non-search readers that still need rows: `record_json` (every returned card), `info`, `apply_patch`, index rebuild.
+Non-search readers that still need rows: `record_json` (every returned card), `info`, `apply_patch`, in-memory index builds (tooling).
 
 ## Blockers
 1. MTG tables are row blocks (`columnar: false`), so reading one column above decodes that whole table.
@@ -28,7 +28,7 @@ Non-search readers that still need rows: `record_json` (every returned card), `i
 ## If built
 Move into `.coqi`: tombstones and `oracle_row` (needs a new ref column kind), `released_at`, `cmc`, keywords,
 legalities (distinct-blob dictionary + id per printing), artist, flavor text (likely the largest; could stay
-"wait for full open"). This is a `.coqi` format change, so old indexes rebuild and published index deltas must match.
+"wait for full open"). This is a `.coqi` format change, so old indexes must be downloaded again and published index deltas must match.
 Records would still need on-demand block decode (`peek` by rows instead of keys).
 
 ## Verdict
