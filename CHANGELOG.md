@@ -14,6 +14,8 @@ Release sections before 0.0.13 were regrouped from the bundle ids (bundle `0.0.N
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-24
+
 ### Added
 - 2026-12-23, 0.0.20-2: **`search` can return keys, and `registerSet`/`dropSet` are now `registerScope`/`dropScope`.** `keys: true` returns the Scryfall id of each row, so apps need no `rowsOf` mapping. Old names remain as aliases; the unknown-scope error now says `unknown scope`. Rows are documented as not persistable. Release as 0.1.0 (`pnpm release minor`). Not verified on a device.
 
