@@ -4,7 +4,7 @@
 export interface AppQuery {
   /** Engine query. */
   query: string;
-  /** `tag:name` terms: the engine knows nothing about user tags, so the app resolves them (registerSet/registerRows + `scope`, or by filtering). */
+  /** `tag:name` terms: the engine knows nothing about user tags, so the app resolves them (registerScope/registerRows + `scope`, or by filtering). */
   tags: { name: string; negate: boolean }[];
 }
 

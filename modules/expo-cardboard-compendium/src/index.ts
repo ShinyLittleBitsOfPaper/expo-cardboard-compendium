@@ -2,7 +2,7 @@ import { call } from './native';
 export { setSlowCallObserver } from './native';
 export type { SlowCall } from './native';
 
-export type Row = number; // printing row: stable and append-only across patches
+export type Row = number; // printing row: stable across patches, renumbered by a new epoch. Do not persist: store keys (Scryfall ids).
 export type Card = Record<string, any>; // Scryfall card JSON
 export interface EngineInfo {
   printings: number;
@@ -23,13 +23,15 @@ export type Prices = Record<
 export interface SearchOptions {
   limit?: number;
   offset?: number;
-  scope?: string; // name from registerSet
+  scope?: string; // name from registerScope or registerRows
+  keys?: boolean; // include the key (MTG: Scryfall id) of each returned row
   cards?: boolean; // include card JSON for the returned rows
   prices?: boolean; // with `cards`: add a `prices` object to each card (needs the prices overlay)
 }
 export interface SearchResult {
   total: number;
   rows: Row[];
+  keys?: string[]; // with `keys`: keys[i] belongs to rows[i]
   cards?: Card[];
 }
 
@@ -103,15 +105,19 @@ export const peek = (coqd: string, ids: string[]) => call<(Card | null)[]>('peek
  */
 export const rowsByText = (fields: string[], keys: string[][], o: { fold?: boolean } = {}) =>
   call<number[][]>('rowsByText', { fields, keys, ...o });
-/** Like registerSet but from rows (e.g. from `rowsOf`): `unknown` counts rows that do not exist or were removed. */
+/** Like registerScope but from rows (e.g. from `rowsOf`): `unknown` counts rows that do not exist or were removed. */
 export const registerRows = (name: string, rows: Row[]) => call<{ resolved: number; unknown: number }>('registerRows', { name, rows });
-export const dropSet = (name: string) => call<EngineInfo>('dropSet', { name });
+export const dropScope = (name: string) => call<EngineInfo>('dropScope', { name });
+/** @deprecated Use `dropScope`. */
+export const dropSet = dropScope;
 /** Persist all named sets to a file, and load them back after `open`. Sets from another dataset epoch (or a bad file) load as nothing: re-register from your own data. */
 export const saveSets = (path: string) => call<null>('saveSets', { path });
 export const loadSets = (path: string) => call<{ loaded: number }>('loadSets', { path });
 /** Scope searches to your own cards (collection, a tag, a deck): register Scryfall ids under a name. */
-export const registerSet = (name: string, ids: string[]) =>
-  call<{ resolved: number; unknown: number }>('registerSet', { name, ids });
+export const registerScope = (name: string, ids: string[]) =>
+  call<{ resolved: number; unknown: number }>('registerScope', { name, ids });
+/** @deprecated Use `registerScope`. */
+export const registerSet = registerScope;
 /** Apply a dataset patch (.coqp) in place; the index is stale until applyIndexDelta or the next search. */
 export const applyPatch = (path: string) => call<EngineInfo>('applyPatch', { path });
 /** Apply the matching index delta (.coqid) after applyPatch. If it fails, searches fail until a matching index is in place. */

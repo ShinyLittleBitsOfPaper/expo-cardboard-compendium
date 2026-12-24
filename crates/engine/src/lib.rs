@@ -1,6 +1,6 @@
 //! On-device engine over a COQD dataset + COQI search index.
 //!
-//! API (see docs/engine.md): `open`, `search`, `getRecords` (= `getCards`), `getByKey` (= `getByScryfallId`), `getByKeys`, `rowsOf`, `registerSet`, `registerRows`, `dropSet`, `saveSets`, `loadSets`,
+//! API (see docs/engine.md): `open`, `search`, `getRecords` (= `getCards`), `getByKey` (= `getByScryfallId`), `getByKeys`, `rowsOf`, `registerScope`, `registerRows`, `dropSet`, `saveSets`, `loadSets`,
 //! `applyPatch`, `applyIndexDelta`, `attachOverlay`, `detachOverlay`, `getPrices`, `info`. `Engine::call` is the JSON dispatcher the C ABI (`ffi`) and the Expo module use.
 //! The dataset is held as a columnar `Store` (no per-record structs); the index is loaded from the `.coqi` when its
 //! dataset hash matches and its columns fit the tables; otherwise the open fails (the engine never writes an index for an app).
@@ -190,7 +190,7 @@ impl Engine {
         q.limit = limit;
         q.offset = offset;
         if let Some(name) = scope {
-            q.scope = Some(self.sets.get(name).cloned().ok_or_else(|| format!("unknown set '{name}'"))?);
+            q.scope = Some(self.sets.get(name).cloned().ok_or_else(|| format!("unknown scope '{name}'"))?);
         }
         let ix = GIndex::with_parts(&self.store, None, self.parts.as_ref().unwrap())?.with_hooks(self.dialect.hooks()).with_overlays(ov);
         let r = ix.search(&q)?;
@@ -371,14 +371,29 @@ impl Engine {
         self.by_id.get(&self.dialect.parse_key(scryfall_id)?).copied()
     }
 
-    /// Register (or replace) a named scope from Scryfall ids. Returns (resolved, unknown).
-    pub fn register_set(&mut self, name: &str, ids: &[String]) -> (usize, usize) {
-        let mut rows: Vec<u32> = ids.iter().filter_map(|s| self.row_of(s)).collect();
+    /// Keys (hyphenated UUID form, as in the record's `id`) of live rows, in the order given; None for a row without one.
+    pub fn keys_of(&self, rows: &[u32]) -> Vec<Option<String>> {
+        let at: HashMap<u32, usize> = rows.iter().enumerate().map(|(i, &r)| (r, i)).collect();
+        let mut out = vec![None; rows.len()];
+        for (k, r) in &self.by_id {
+            if let (Some(&i), Ok(k)) = (at.get(r), <&[u8; 16]>::try_from(k.as_slice())) {
+                out[i] = Some(coqc_mtg::json::uuid_to_string(k));
+            }
+        }
+        out
+    }
+
+    /// Register (or replace) a named scope from keys (MTG: Scryfall ids). Returns (resolved, unknown): `resolved` counts
+    /// distinct rows, `unknown` the ids that match no row (repeated ids are not unknown).
+    pub fn register_scope(&mut self, name: &str, ids: &[String]) -> (usize, usize) {
+        let found: Vec<Option<u32>> = ids.iter().map(|s| self.row_of(s)).collect();
+        let unknown = found.iter().filter(|r| r.is_none()).count();
+        let mut rows: Vec<u32> = found.into_iter().flatten().collect();
         rows.sort_unstable();
         rows.dedup();
         let resolved = rows.len();
         self.sets.insert(name.to_string(), rows);
-        (resolved, ids.len() - resolved)
+        (resolved, unknown)
     }
 
     /// Rows of many keys at once (None = unknown key), in the order given.
@@ -390,11 +405,12 @@ impl Engine {
     pub fn register_rows(&mut self, name: &str, rows: &[u32]) -> (usize, usize) {
         let t = &self.store.tables[self.primary];
         let mut v: Vec<u32> = rows.iter().copied().filter(|&r| t.tomb.get(r as usize).is_some_and(|d| !*d)).collect();
+        let unknown = rows.len() - v.len();
         v.sort_unstable();
         v.dedup();
         let resolved = v.len();
         self.sets.insert(name.to_string(), v);
-        (resolved, rows.len() - resolved)
+        (resolved, unknown)
     }
 
     /// Persist the named scopes (rows are stable across patches, not across epochs, so the epoch is stored with them).
@@ -474,6 +490,9 @@ impl Engine {
                 let offset = a.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let page = self.search(query, limit, offset, s("scope"))?;
                 let mut out = json!({"total": page.total, "rows": page.rows});
+                if a.get("keys").and_then(Value::as_bool) == Some(true) {
+                    out["keys"] = json!(self.keys_of(&page.rows));
+                }
                 if a.get("cards").and_then(Value::as_bool) == Some(true) {
                     let mut cards: Vec<Value> = page.rows.iter().filter_map(|&r| self.card(r)).collect();
                     if a.get("prices").and_then(Value::as_bool) == Some(true) {
@@ -566,15 +585,15 @@ impl Engine {
                 let (resolved, unknown) = self.register_rows(s("name").ok_or("missing name")?, &rows);
                 Ok(json!({"resolved": resolved, "unknown": unknown}))
             }
-            "dropSet" => {
+            "dropScope" | "dropSet" => {
                 self.sets.remove(s("name").ok_or("missing name")?);
                 Ok(self.info())
             }
             "saveSets" => self.save_sets(Path::new(s("path").ok_or("missing path")?)).map(|_| Value::Null),
             "loadSets" => Ok(json!({"loaded": self.load_sets(Path::new(s("path").ok_or("missing path")?))})),
-            "registerSet" => {
+            "registerScope" | "registerSet" => {
                 let ids: Vec<String> = a.get("ids").and_then(Value::as_array).ok_or("missing ids")?.iter().filter_map(|v| v.as_str().map(String::from)).collect();
-                let (resolved, unknown) = self.register_set(s("name").ok_or("missing name")?, &ids);
+                let (resolved, unknown) = self.register_scope(s("name").ok_or("missing name")?, &ids);
                 Ok(json!({"resolved": resolved, "unknown": unknown}))
             }
             "applyPatch" => self.apply_patch(Path::new(s("path").ok_or("missing path")?)).map(|_| self.info()),

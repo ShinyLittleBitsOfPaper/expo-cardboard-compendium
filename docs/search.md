@@ -53,7 +53,7 @@ trigram table (keys, offsets, stop-grams, postings). Distribution: zstd the file
 ## Scope and parser
 Goal: mirror Scryfall's search syntax (https://scryfall.com/docs/syntax) in a standalone engine; where any app's conventions differ,
 Scryfall wins. App-specific features (tags, collection state) are the host app's: it resolves them to ids and passes a scoped set
-(`registerSet`).
+(`registerScope`).
 Parser supports: bare words, `"phrases"`, `!"exact"`, `-` negation, `( )`, `or`/`and`; keys `name t/type o/oracle/fo c/color id/identity/ci
 mv/manavalue/cmc r/rarity (full names or c/u/r/m) s/set/e/edition cn/number`; colour names (guilds, shards, colleges, wedges, four-colour),
 `c`/`colorless`, `m`/`multicolor`, numeric counts; `mv:even|odd`; `cn` numeric ranges; directives `order:` (name released cmc rarity),
@@ -90,6 +90,6 @@ Default hiding (Scryfall): layout vanguard/planar/scheme/phenomenon/art_series, 
 Audited against slbop 0.44.3 `src/utils/searchParser.ts` and `db/cards.ts`. Tests: `crates/engine/tests/slbop_queries.rs`, `src/sync/__tests__/appQuery.test.ts`.
 - **Same syntax, nothing to do:** bare name, `-name`, `t:`/`type:`, `o:`/`oracle:` (`:` contains, `=` exact), `c:`/`colors:`, `id:`/`identity:`/`ci:` (incl. `azorius`/`bant`/`jeskai`, counts), `r:`/`rarity:` with `< >`, `s:`/`set:`, `cn:`/`number:`, `mv:`/`cmc:`, `-` on any term; keywords and operators are case-insensitive. `commander:` (an `id` alias in slbop and Scryfall) was missing and is added.
 - **Listing semantics differ by default.** slbop lists every printing, newest first (`released_at DESC, name, id`), tokens included. The engine defaults to `unique:cards`, hides extras and sorts by name. Use `unique:prints include:extras order:released direction:desc` (the test checks it lists every live printing, in that order, stable across pages). `dir:` is not a keyword (only `direction:`).
-- **App-side, not engine syntax:** `tag:` (user data: resolve with `registerSet`/`registerRows` and `scope`, negated tags by filtering) and `set#number` (rewrite to `s:set cn:number`). `adaptAppQuery(raw)` in the module does both rewrites and adds the directives above; it returns the extracted tags.
+- **App-side, not engine syntax:** `tag:` (user data: resolve with `registerScope`/`registerRows` and `scope`, negated tags by filtering) and `set#number` (rewrite to `s:set cn:number`). `adaptAppQuery(raw)` in the module does both rewrites and adds the directives above; it returns the extracted tags.
 - **Scanner/lookups** (`getPrintingsByCollectorNumber`, name/set/number SQL in `db/cards.ts`) are key lookups, not searches: `s:x cn:y include:extras` plus the app's ordering (`prefer` promo handling) covers them; `prefer:` beyond oldest/newest stays unsupported and slbop does not issue it.
 - Not verified: `released_at` NULL handling (NULLS LAST in slbop; compiled data always has a date), ordering ties beyond name (slbop breaks on its own row id).

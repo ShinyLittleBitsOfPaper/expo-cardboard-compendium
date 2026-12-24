@@ -51,11 +51,16 @@ fn open_search_cards_scope_and_ffi() {
     assert_eq!(e.call("getCards", &json!({"rows": r["rows"]})).unwrap()[0]["id"], first["id"]);
 
     // scope: only registered printings can match; unknown ids are counted, unknown sets rejected
-    let s = e.call("registerSet", &json!({"name": "mine", "ids": [id, "nope"]})).unwrap();
+    let s = e.call("registerScope", &json!({"name": "mine", "ids": [id, id, "nope"]})).unwrap();
     assert_eq!((s["resolved"].as_u64(), s["unknown"].as_u64()), (Some(1), Some(1)));
     let all = e.call("search", &json!({"query": "t:instant"})).unwrap()["total"].as_u64().unwrap();
     let scoped = e.call("search", &json!({"query": "t:instant", "scope": "mine"})).unwrap();
     assert_eq!(scoped["total"], 1);
+    let keyed = e.call("search", &json!({"query": "t:instant", "scope": "mine", "keys": true})).unwrap();
+    assert_eq!(keyed["keys"], json!([id]));
+    assert!(scoped.get("keys").is_none());
+    assert!(e.call("registerSet", &json!({"name": "old", "ids": [id]})).is_ok());
+    e.call("dropSet", &json!({"name": "old"})).unwrap();
     assert!(all > 1);
     assert!(e.call("search", &json!({"query": "x", "scope": "nope"})).is_err());
     assert!(e.call("search", &json!({"query": "frobnicate:1"})).is_err());

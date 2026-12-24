@@ -15,16 +15,18 @@ updates. The only native entry point is the C ABI in `ffi.rs`: `coqe_call(method
 | `rowsOf` | `ids[]` | row (or `null`) per Scryfall id, in order |
 | `getByKeys` (alias `getByScryfallIds`) | `ids[]`, `prices?` | record (or `null`) per id, in order |
 | `peek` | `coqd`, `ids[]` | as `getByKeys` without prices, read from the file: needs no `open`, does not wait for the engine lock |
-| `registerRows` / `dropSet` | `name`, `rows[]` / `name` | scope from rows (`{resolved, unknown}`; removed or out-of-range rows count as unknown) / remove it |
+| `registerRows` / `dropScope` | `name`, `rows[]` / `name` | scope from rows (`{resolved, unknown}`; removed or out-of-range rows count as unknown) / remove it |
 | `saveSets` / `loadSets` | `path` | persist all scopes (with the dataset epoch) / load them back: `{loaded}`; another epoch, a missing or bad file loads 0, so re-register from your own data |
 | `detachOverlay` | `id` | removes it again |
-| `registerSet` | `name`, `ids[]` | `{resolved, unknown}`; later `search {scope: name}` can only match those printings |
+| `registerScope` | `name`, `ids[]` | `{resolved, unknown}` (distinct rows / ids matching nothing); later `search {scope: name}` can only match those printings. `registerSet`/`dropSet` remain as aliases |
 | `applyPatch` | `path` (.coqp) | replaces the .coqd atomically; index marked `stale` |
 | `sha256File` / `unzstFile` / `patchFile` / `patchIndexFile` / `moveFile` / `removeFile` | `path` (`out`, `patch`, `from`/`to`) | stateless (no open engine): streamed SHA-256, zstd decompress to a file, atomic replace, delete (missing is fine); used by `sync()`; `patchFile {path, patch, out}` applies a `.coqp` to a file without an open engine (overlay updates); `patchIndexFile {path, delta, out}` applies a `.coqid` to a `.coqi` the same way, so the index matches the patched dataset; `commitPair {coqdFrom, coqiFrom, coqd, coqi}` swaps a dataset and its index in as one unit (staged as `.next`, completed by the next `open` after a crash) |
 | `applyIndexDelta` | `path` (.coqid) | refused unless it targets the current dataset hash; until it succeeds, searches fail |
 | `info` / `close` | | |
 
 Notes
+- `search` with `keys: true` also returns `keys[]` (Scryfall ids), one per entry of `rows[]`.
+- Rows are stable across patches but a new epoch can renumber them: never persist rows, store keys.
 - Default hiding (extras) still applies inside a scope; add `include:extras` if a collection can hold such cards.
 - Memory: the dataset is held as a columnar `Store` (no per-record structs, no `Dataset`); the index columns are owned copies attached
   per search. Not yet measured on a device. A mapped, lazily-decoded reader is the next step if memory is a problem.
